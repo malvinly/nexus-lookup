@@ -176,7 +176,7 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
 
         // Current files before old versions, newest first within each, so the cap keeps what matters.
         var files = data.ModFiles
-            .OrderBy(f => f.Category is "OLD_VERSION" or "ARCHIVED" or "REMOVED")
+            .OrderBy(f => IsOldUpload(f.Category))
             .ThenByDescending(f => f.Date)
             .Take(show.MaxFiles)
             .Select(f => new ModFileInfo(
@@ -259,11 +259,14 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         var files = (await graphQl.QueryAsync<FileContentsData>(filesQuery, filesVariables, cancellationToken))
             .ModFileContents;
 
-        // The file search returns IDs only. One more call fetches the mods involved: their names,
-        // and also the adult flag and, when no game was given, the domain needed to build a link.
+        // The file search returns IDs only. One more call fetches the mods involved (their names,
+        // the adult flag and, when no game was given, the domain needed to build a link) and the
+        // category of each upload, which says whether a match is in a current file or an old one.
         // If that call fails the whole command fails. A result without those would be easy to misread.
+        // Several paths can be inside one upload, so uploads are counted once each.
         var groups = files.Nodes.GroupBy(f => (f.GameId, f.ModId)).ToList();
-        var mods = await GetModsByIdAsync(groups.Select(g => g.Key).ToList(), cancellationToken);
+        var uploads = files.Nodes.Select(f => (f.GameId, f.FileId)).Distinct().ToList();
+        var (mods, categories) = await LookUpAsync(groups.Select(g => g.Key).ToList(), uploads, cancellationToken);
 
         var matches = groups
             .Select(group =>
@@ -281,7 +284,13 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
                     Downloads: mod?.Downloads,
                     AdultContent: mod?.AdultContent,
                     Url: domain is null ? null : ModUrl(domain, modId),
-                    Files: group.Select(f => new FileMatch(f.FileId, TextCleaner.Label(f.FilePath), f.FileSize)).ToList());
+                    Files: group
+                        .Select(f => new FileMatch(
+                            f.FileId,
+                            TextCleaner.Label(f.FilePath),
+                            f.FileSize,
+                            categories.GetValueOrDefault((f.GameId, f.FileId))))
+                        .ToList());
             })
             .ToList();
 
@@ -298,9 +307,18 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             }
 
             // Checked against the live API: the file index also covers uploads a mod has since
-            // replaced (for one mod, 20 of its 27 indexed uploads were old or archived), and a
-            // match does not say which kind it is.
-            caveats.Add("A match can come from an old or archived upload, so it does not prove the mod's current files still contain it. The mod's own file list shows which uploads are current.");
+            // replaced. In one sample, 45 of the 65 matching uploads were old or archived.
+            var old = uploads.Count(u => categories.TryGetValue(u, out var category) && IsOldUpload(category));
+            if (old > 0)
+            {
+                caveats.Add($"Not current: {old} of the {uploads.Count} uploads shown (marked OLD_VERSION, ARCHIVED or REMOVED). A mod whose only matches are in those may no longer ship the file.");
+            }
+
+            var unknown = uploads.Count(u => !categories.ContainsKey(u));
+            if (unknown > 0)
+            {
+                caveats.Add($"Unknown: {unknown} of the {uploads.Count} uploads shown could not be looked up, so it is not known whether they are current.");
+            }
         }
 
         // The lookup leaves out mods it cannot return, which is normal for hidden or removed
@@ -328,60 +346,85 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
     }
 
     /// <summary>
-    /// Looks up the mods for a set of (game ID, mod ID) pairs: name, author, downloads, adult
-    /// flag and game domain. Mods the API does not return are left out.
+    /// The second half of find-file, in one request: the mods for a set of (game ID, mod ID)
+    /// pairs (name, author, downloads, adult flag and game domain) and the category of each
+    /// upload. Mods and uploads the API does not return are left out of the dictionaries.
     /// </summary>
-    private async Task<Dictionary<(int GameId, int ModId), LegacyMod>> GetModsByIdAsync(
-        IReadOnlyList<(int GameId, int ModId)> ids, CancellationToken cancellationToken)
+    private async Task<(Dictionary<(int GameId, int ModId), LegacyMod> Mods, Dictionary<(int GameId, int FileId), string> Categories)> LookUpAsync(
+        IReadOnlyList<(int GameId, int ModId)> modIds,
+        IReadOnlyList<(int GameId, int FileId)> uploads,
+        CancellationToken cancellationToken)
     {
-        if (ids.Count == 0)
+        if (modIds.Count == 0)
         {
-            return [];
+            return ([], []);
         }
 
         const string query = """
-            query($ids: [CompositeIdInput!]!, $count: Int) {
-              legacyMods(ids: $ids, count: $count) {
+            query($ids: [CompositeIdInput!]!, $modCount: Int, $uids: [ID!]!, $fileCount: Int) {
+              legacyMods(ids: $ids, count: $modCount) {
                 totalCount
                 nodes { modId name author downloads adultContent game { id domainName } }
+              }
+              modFilesByUid(uids: $uids, count: $fileCount) {
+                totalCount
+                nodes { fileId category game { id } }
               }
             }
             """;
 
         var variables = new JsonObject
         {
-            ["ids"] = new JsonArray(ids
+            ["ids"] = new JsonArray(modIds
                 .Select(id => (JsonNode)new JsonObject { ["gameId"] = id.GameId, ["modId"] = id.ModId })
                 .ToArray()),
-            // Without an explicit count the API returns only its default page. Every ID must
-            // come back in this one call: a mod cut off by paging would be reported as hidden.
-            // The caller's limit of 80 files keeps the list within the API's cap of 80.
-            ["count"] = ids.Count,
+            // Without an explicit count the API returns only its default page of 20. Every ID
+            // must come back in this one call: a mod or upload cut off by paging would be
+            // reported as one that could not be looked up. The caller's limit of 80 files keeps
+            // both lists within the API's cap of 80.
+            ["modCount"] = modIds.Count,
+            // An upload's uid is built like a mod's: (gameId << 32) | fileId. Checked live.
+            ["uids"] = new JsonArray(uploads
+                .Select(u => (JsonNode)(((long)u.GameId << 32) | (uint)u.FileId).ToString(CultureInfo.InvariantCulture))
+                .ToArray()),
+            ["fileCount"] = uploads.Count,
         };
 
-        LegacyModsData data;
+        FileLookupData data;
         try
         {
-            data = await graphQl.QueryAsync<LegacyModsData>(query, variables, cancellationToken);
+            data = await graphQl.QueryAsync<FileLookupData>(query, variables, cancellationToken);
         }
         catch (NotFoundException ex)
         {
-            // The API normally just leaves unknown mods out. If it ever answers "not found" here,
-            // that must not reach the caller as such: the file search itself found matches, and
-            // "not found" would read as "no such game or mod".
-            throw new ApiException($"Looking up the matching mods failed: {ex.Message}", innerException: ex);
+            // The API normally just leaves unknown mods and uploads out. If it ever answers
+            // "not found" here, that must not reach the caller as such: the file search itself
+            // found matches, and "not found" would read as "no such game or mod".
+            throw new ApiException($"Looking up the matching mods and uploads failed: {ex.Message}", innerException: ex);
         }
 
         // Filled with the indexer rather than ToDictionary, which would throw if the API ever
-        // returned the same mod twice.
+        // returned the same mod or upload twice.
         var mods = new Dictionary<(int GameId, int ModId), LegacyMod>();
         foreach (var mod in data.LegacyMods.Nodes)
         {
             mods[(mod.Game.Id, mod.ModId)] = mod;
         }
 
-        return mods;
+        var categories = new Dictionary<(int GameId, int FileId), string>();
+        foreach (var file in data.ModFilesByUid.Nodes)
+        {
+            categories[(file.Game.Id, file.FileId)] = file.Category;
+        }
+
+        return (mods, categories);
     }
+
+    /// <summary>
+    /// True for the categories Nexus gives an upload that the author has replaced or withdrawn.
+    /// The others (MAIN, UPDATE, OPTIONAL, MISCELLANEOUS) are current.
+    /// </summary>
+    private static bool IsOldUpload(string category) => category is "OLD_VERSION" or "ARCHIVED" or "REMOVED";
 
     private static ModRequirement ToRequirement(RequirementNode requirement, GameNode game)
     {

@@ -28,7 +28,7 @@ internal static class FindFileCommand
         var command = new Command(
             "find-file",
             """
-            Find mods whose archives contain a file name or path, grouped by mod. The total counts matching files, not mods. With --game the newest mods come first. A match shows that some upload of the mod contains the file, possibly an old or archived one (use show to see the current files). No match proves little, because files packed inside a .pak or similar archive are not listed.
+            Find mods whose archives contain a file name or path, grouped by mod. The total counts matching files, not mods. With --game the newest mods come first. Each match is labeled with its upload's category: MAIN, UPDATE, OPTIONAL and MISCELLANEOUS are current, OLD_VERSION, ARCHIVED and REMOVED are not. No match proves little, because files packed inside a .pak or similar archive are not listed.
 
             Examples:
               nexus-lookup find-file rpg_param --game kingdomcomedeliverance2

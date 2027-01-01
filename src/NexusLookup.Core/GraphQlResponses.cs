@@ -95,7 +95,10 @@ internal sealed record FileContentsData(Page<FileContentNode> ModFileContents);
 
 internal sealed record FileContentNode(int GameId, int ModId, int FileId, string FilePath, long FileSize);
 
-internal sealed record LegacyModsData(Page<LegacyMod> LegacyMods);
+internal sealed record FileLookupData(Page<LegacyMod> LegacyMods, Page<FileCategoryNode> ModFilesByUid);
+
+// "category" is an enum in the schema and is read as its name, for example "OLD_VERSION".
+internal sealed record FileCategoryNode(int FileId, string Category, GameIdOnly Game);
 
 internal sealed record LegacyMod(
     int ModId, string Name, string? Author, int Downloads, bool? AdultContent, GameIdRef Game);

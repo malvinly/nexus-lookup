@@ -264,7 +264,7 @@ public class CliTests
     {
         var handler = new FakeHandler(
             FakeHandler.Json("""{"data":{"modFileContents":{"totalCount":500,"nodes":[{"gameId":7286,"modId":188,"fileId":13327,"filePath":"A/rpg_param.xml","fileSize":"2048"}]}}}"""),
-            FakeHandler.Json("""{"data":{"legacyMods":{"totalCount":0,"nodes":[]}}}"""));
+            FakeHandler.Json("""{"data":{"legacyMods":{"totalCount":0,"nodes":[]},"modFilesByUid":{"totalCount":0,"nodes":[]}}}"""));
 
         var run = await Run(handler, "find-file", "rpg_param");
 
@@ -273,19 +273,19 @@ public class CliTests
         var lines = run.Out.Split('\n', StringSplitOptions.TrimEntries);
         Assert.Equal("500 matching files, showing 1-1. Use --offset 1 for more.", lines[0]);
         Assert.StartsWith("Note: All games were searched, so the order of these results means nothing.", lines[1]);
-        Assert.StartsWith("Note: A match can come from an old or archived upload", lines[2]);
+        Assert.StartsWith("Note: Unknown: 1 of the 1 uploads shown could not be looked up", lines[2]);
         Assert.StartsWith("Note: 1 of the 1 mods listed could not be looked up", lines[3]);
         Assert.Equal("The files shown are in 1 mod(s).", lines[4]);
         Assert.Contains("[188] (name unavailable; the mod may be hidden or removed)", run.Out);
         Assert.Contains("game ID 7286", run.Out);
-        Assert.Contains("- A/rpg_param.xml  (file 13327, 2 KB)", run.Out);
+        Assert.Contains("- A/rpg_param.xml  (file 13327, category unknown, 2 KB)", run.Out);
     }
 
     [Fact]
     public async Task Find_file_prints_a_named_mod_and_sends_its_paging_options()
     {
         const string files = """{"data":{"modFileContents":{"totalCount":2,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"},{"gameId":7286,"modId":189,"fileId":2,"filePath":"a.xml","fileSize":"1"}]}}}""";
-        const string mods = """{"data":{"legacyMods":{"totalCount":2,"nodes":[{"modId":188,"name":"Weightless Items","author":"Someone","downloads":1234,"adultContent":true,"game":{"id":7286,"domainName":"kingdomcomedeliverance2"}},{"modId":189,"name":"No Author","author":null,"downloads":5,"adultContent":false,"game":{"id":7286,"domainName":"kingdomcomedeliverance2"}}]}}}""";
+        const string mods = """{"data":{"legacyMods":{"totalCount":2,"nodes":[{"modId":188,"name":"Weightless Items","author":"Someone","downloads":1234,"adultContent":true,"game":{"id":7286,"domainName":"kingdomcomedeliverance2"}},{"modId":189,"name":"No Author","author":null,"downloads":5,"adultContent":false,"game":{"id":7286,"domainName":"kingdomcomedeliverance2"}}]},"modFilesByUid":{"totalCount":2,"nodes":[{"fileId":1,"category":"MAIN","game":{"id":7286}},{"fileId":2,"category":"OLD_VERSION","game":{"id":7286}}]}}}""";
         var handler = new FakeHandler(FakeHandler.Json(files), FakeHandler.Json(mods));
 
         var run = await Run(handler, "find-file", "a.xml", "--limit", "7", "--offset", "14");
@@ -294,6 +294,10 @@ public class CliTests
         Assert.Contains("[188] Weightless Items  (by Someone, 1,234 downloads)  [ADULT]", run.Out);
         Assert.Contains("[189] No Author  (5 downloads)", run.Out); // no stray comma when the author is unknown
         Assert.Contains("https://www.nexusmods.com/kingdomcomedeliverance2/mods/188", run.Out);
+        // Each match shows its upload's category, and the note counts the ones that are not current.
+        Assert.Contains("- a.xml  (file 1, MAIN, 1 B)", run.Out);
+        Assert.Contains("- a.xml  (file 2, OLD_VERSION, 1 B)", run.Out);
+        Assert.Contains("Note: Not current: 1 of the 2 uploads shown", run.Out);
         Assert.Equal(7, Variables(handler).GetProperty("count").GetInt32());
         Assert.Equal(14, Variables(handler).GetProperty("offset").GetInt32());
     }

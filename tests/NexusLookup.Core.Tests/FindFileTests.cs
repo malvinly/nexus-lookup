@@ -22,9 +22,10 @@ public class FindFileTests
          "game":{"id":7286,"domainName":"kingdomcomedeliverance2"}}
         """;
 
-    // Mod 96 is deliberately missing, as happens for hidden mods.
+    // The second request's answer. Mod 96 is deliberately missing, as happens for hidden mods,
+    // and so is upload 1447. Upload 369 is an old version.
     private const string Mods =
-        """{"data":{"legacyMods":{"totalCount":1,"nodes":[""" + OneMod + """]}}}""";
+        """{"data":{"legacyMods":{"totalCount":1,"nodes":[""" + OneMod + """]},"modFilesByUid":{"totalCount":2,"nodes":[{"fileId":13327,"category":"MAIN","game":{"id":7286}},{"fileId":369,"category":"OLD_VERSION","game":{"id":7286}}]}}}""";
 
     private const string NoFiles = """{"data":{"modFileContents":{"totalCount":0,"nodes":[]}}}""";
 
@@ -47,11 +48,12 @@ public class FindFileTests
         Assert.Equal(203, result.TotalFiles);
         Assert.Equal(3, result.FilesReturned);
         Assert.Equal(2, result.Mods.Count);
-        // A game was given and something matched, so the caveats are the one every match
-        // gets and the one about the mod that the lookup left out.
-        Assert.Equal(2, result.Caveats.Count);
-        Assert.StartsWith("A match can come from an old or archived upload", result.Caveats[0]);
-        Assert.StartsWith("1 of the 2 mods listed could not be looked up", result.Caveats[1]);
+        // A game was given, so there is no caveat about the order. The three here are about
+        // the old upload, the upload that was not looked up, and the mod that was not.
+        Assert.Equal(3, result.Caveats.Count);
+        Assert.StartsWith("Not current: 1 of the 3 uploads shown (marked OLD_VERSION, ARCHIVED or REMOVED).", result.Caveats[0]);
+        Assert.StartsWith("Unknown: 1 of the 3 uploads shown could not be looked up", result.Caveats[1]);
+        Assert.StartsWith("1 of the 2 mods listed could not be looked up", result.Caveats[2]);
 
         var named = result.Mods[0];
         Assert.Equal(188, named.ModId);
@@ -60,7 +62,7 @@ public class FindFileTests
         Assert.Equal(1234, named.Downloads);
         Assert.Equal("https://www.nexusmods.com/kingdomcomedeliverance2/mods/188", named.Url);
         Assert.Equal(
-            new FileMatch(13327, "Weightless/Libs/Tables/rpg/rpg_param.xml", 26295),
+            new FileMatch(13327, "Weightless/Libs/Tables/rpg/rpg_param.xml", 26295, "MAIN"),
             Assert.Single(named.Files));
 
         // The mod that could not be looked up keeps its IDs, files and URL, but has no name.
@@ -69,6 +71,8 @@ public class FindFileTests
         Assert.Null(unnamed.Name);
         Assert.Equal("https://www.nexusmods.com/kingdomcomedeliverance2/mods/96", unnamed.Url);
         Assert.Equal([369, 1447], unnamed.Files.Select(f => f.FileId));
+        // Each match carries its upload's category, or null when the lookup left the upload out.
+        Assert.Equal(["OLD_VERSION", null], unnamed.Files.Select(f => f.Category));
     }
 
     [Fact]
@@ -101,9 +105,17 @@ public class FindFileTests
         Assert.Equal(7286, ids[0].GetProperty("gameId").GetInt32());
         Assert.Equal(96, ids[1].GetProperty("modId").GetInt32());
 
-        // Without an explicit count the API would return only its default page of mods.
-        Assert.Equal(2, Variables(handler, 2).GetProperty("count").GetInt32());
-        Assert.Contains("legacyMods(ids: $ids, count: $count)", Query(handler, 2));
+        // Without an explicit count the API would return only its default page of 20.
+        Assert.Equal(2, Variables(handler, 2).GetProperty("modCount").GetInt32());
+        Assert.Contains("legacyMods(ids: $ids, count: $modCount)", Query(handler, 2));
+
+        // The same request asks for each upload's category. A uid is (gameId << 32) | fileId.
+        var uids = Variables(handler, 2).GetProperty("uids");
+        Assert.Equal(
+            [((7286L << 32) | 13327).ToString(), ((7286L << 32) | 369).ToString(), ((7286L << 32) | 1447).ToString()],
+            uids.EnumerateArray().Select(u => u.GetString()));
+        Assert.Equal(3, Variables(handler, 2).GetProperty("fileCount").GetInt32());
+        Assert.Contains("modFilesByUid(uids: $uids, count: $fileCount)", Query(handler, 2));
     }
 
     [Fact]
@@ -133,7 +145,7 @@ public class FindFileTests
         var ex = await Assert.ThrowsAsync<ApiException>(() =>
             Find(handler, new FindFileRequest { Pattern = "rpg_param", GameDomain = "kingdomcomedeliverance2" }));
 
-        Assert.Contains("Looking up the matching mods failed", ex.Message);
+        Assert.Contains("Looking up the matching mods and uploads failed", ex.Message);
     }
 
     [Theory]
@@ -151,14 +163,37 @@ public class FindFileTests
     }
 
     [Fact]
-    public async Task A_fully_looked_up_result_for_one_game_only_warns_about_old_uploads()
+    public async Task A_fully_looked_up_result_in_current_uploads_for_one_game_has_no_caveats()
     {
-        var oneFile = """{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"}]}}}""";
-        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(oneFile), FakeHandler.Json(Mods));
+        // Two paths inside the same upload: it is looked up and counted once.
+        var twoPaths = """{"data":{"modFileContents":{"totalCount":2,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"},{"gameId":7286,"modId":188,"fileId":1,"filePath":"b/a.xml","fileSize":"1"}]}}}""";
+        var lookup = """{"data":{"legacyMods":{"totalCount":1,"nodes":[""" + OneMod + """]},"modFilesByUid":{"totalCount":1,"nodes":[{"fileId":1,"category":"OPTIONAL","game":{"id":7286}}]}}}""";
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(twoPaths), FakeHandler.Json(lookup));
 
         var result = await Find(handler, new FindFileRequest { Pattern = "a.xml", GameDomain = "kingdomcomedeliverance2" });
 
-        Assert.Contains("does not prove the mod's current files still contain it", Assert.Single(result.Caveats));
+        Assert.Empty(result.Caveats);
+        Assert.Equal(["OPTIONAL", "OPTIONAL"], result.Mods[0].Files.Select(f => f.Category));
+        Assert.Equal(1, Variables(handler, 2).GetProperty("uids").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData("OLD_VERSION")]
+    [InlineData("ARCHIVED")]
+    [InlineData("REMOVED")]
+    public async Task An_old_archived_or_removed_upload_is_counted_as_not_current(string category)
+    {
+        var oneFile = """{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"}]}}}""";
+        var lookup = """{"data":{"legacyMods":{"totalCount":1,"nodes":[""" + OneMod + """]},"modFilesByUid":{"totalCount":1,"nodes":[{"fileId":1,"category":"CATEGORY","game":{"id":7286}}]}}}"""
+            .Replace("CATEGORY", category);
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(oneFile), FakeHandler.Json(lookup));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "a.xml", GameDomain = "kingdomcomedeliverance2" });
+
+        Assert.Equal(
+            "Not current: 1 of the 1 uploads shown (marked OLD_VERSION, ARCHIVED or REMOVED). A mod whose only matches are in those may no longer ship the file.",
+            Assert.Single(result.Caveats));
+        Assert.Equal(category, result.Mods[0].Files[0].Category);
     }
 
     [Fact]
@@ -168,11 +203,13 @@ public class FindFileTests
 
         var result = await Find(handler, new FindFileRequest { Pattern = "rpg_param" });
 
-        // Three caveats: the order, old uploads, and mod 96, which the lookup left out.
-        Assert.Equal(3, result.Caveats.Count);
+        // Four caveats: the order first, then the old upload, the upload that was not looked
+        // up, and mod 96, which the lookup left out.
+        Assert.Equal(4, result.Caveats.Count);
         Assert.Contains("order of these results means nothing", result.Caveats[0]);
-        Assert.Contains("old or archived upload", result.Caveats[1]);
-        Assert.Contains("could not be looked up", result.Caveats[2]);
+        Assert.StartsWith("Not current:", result.Caveats[1]);
+        Assert.StartsWith("Unknown:", result.Caveats[2]);
+        Assert.Contains("mods listed could not be looked up", result.Caveats[3]);
     }
 
     [Fact]
@@ -201,14 +238,17 @@ public class FindFileTests
     }
 
     [Fact]
-    public async Task The_same_mod_returned_twice_by_the_name_lookup_is_harmless()
+    public async Task The_same_mod_or_upload_returned_twice_by_the_lookup_is_harmless()
     {
-        var twice = Mods.Replace("\"nodes\":[", "\"nodes\":[" + OneMod + ",");
+        var twice = Mods
+            .Replace("\"nodes\":[{\"fileId\":13327,", "\"nodes\":[{\"fileId\":13327,\"category\":\"MAIN\",\"game\":{\"id\":7286}},{\"fileId\":13327,")
+            .Replace("\"legacyMods\":{\"totalCount\":1,\"nodes\":[", "\"legacyMods\":{\"totalCount\":1,\"nodes\":[" + OneMod + ",");
         var handler = new FakeHandler(FakeHandler.Json(Files), FakeHandler.Json(twice));
 
         var result = await Find(handler, new FindFileRequest { Pattern = "rpg_param" });
 
         Assert.Equal("Weightless Items", result.Mods[0].Name);
+        Assert.Equal("MAIN", result.Mods[0].Files[0].Category);
     }
 
     [Fact]

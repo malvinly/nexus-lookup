@@ -78,4 +78,9 @@ public sealed record ModFileMatches(
 
 /// <param name="FileId">The uploaded archive this path is inside.</param>
 /// <param name="Path">The path inside the archive.</param>
-public sealed record FileMatch(int FileId, string Path, long SizeBytes);
+/// <param name="Category">
+/// The upload's category as Nexus names it. MAIN, UPDATE, OPTIONAL and MISCELLANEOUS are
+/// current; OLD_VERSION, ARCHIVED and REMOVED are not. Null when the upload could not be
+/// looked up, so it is not known whether it is current.
+/// </param>
+public sealed record FileMatch(int FileId, string Path, long SizeBytes, string? Category);

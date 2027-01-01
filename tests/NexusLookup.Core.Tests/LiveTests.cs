@@ -140,5 +140,6 @@ public class LiveTests
 
         Assert.True(result.TotalFiles > 0);
         Assert.Contains(result.Mods, m => m.Name is not null);
+        Assert.Contains(result.Mods.SelectMany(m => m.Files), f => f.Category is not null);
     }
 }

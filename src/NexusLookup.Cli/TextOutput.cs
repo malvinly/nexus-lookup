@@ -121,7 +121,7 @@ internal static class TextOutput
             text.AppendLine($"    {mod.Url ?? $"game ID {mod.GameId}"}");
             foreach (var file in mod.Files)
             {
-                text.AppendLine($"    - {file.Path}  (file {file.FileId}, {Size(file.SizeBytes)})");
+                text.AppendLine($"    - {file.Path}  (file {file.FileId}, {file.Category ?? "category unknown"}, {Size(file.SizeBytes)})");
             }
         }
 

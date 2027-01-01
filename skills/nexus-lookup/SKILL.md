@@ -35,7 +35,7 @@ Find mods whose archives contain a file, by name or by path. Useful for "which m
 nexus-lookup find-file rpg_param --game kingdomcomedeliverance2
 ```
 
-A `find-file` match shows that some upload of the mod contains that file. It may be an old or archived upload, so run `show` on the mod before saying it ships the file today. No match proves little, because files packed inside a `.pak` or similar archive are not listed. Never conclude from an empty `find-file` result alone that no mod changes a file.
+Each `find-file` match is labeled with its upload's category. `MAIN`, `UPDATE`, `OPTIONAL` and `MISCELLANEOUS` are current, so such a match shows that the mod ships the file. `OLD_VERSION`, `ARCHIVED` and `REMOVED` are not: a mod whose only matches are those may no longer ship it. No match proves little, because files packed inside a `.pak` or similar archive are not listed. Never conclude from an empty `find-file` result alone that no mod changes a file.
 
 Add `--json` to any command for structured output, and `--help` to see every option.
 
