@@ -1,0 +1,2 @@
+# Store text files with LF in the repository and let each machine check them out with its own line endings.
+* text=auto

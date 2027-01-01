@@ -24,7 +24,8 @@ Live smoke tests call the real API and only run when `NEXUS_LOOKUP_LIVE=1` is se
 - Core never touches the console, command-line arguments, environment variables or exit codes. The host passes settings in through `NexusClientOptions`. A future `NexusLookup.Mcp` host must be able to use Core unchanged, but nothing is built for it yet: no interfaces or extension points for it.
 - Each operation is one async method on `NexusCatalog` that takes a typed request and a `CancellationToken` and returns a typed result, never formatted text.
 - Input validation and limits live in Core (`Validated()` on each request type), so every host behaves the same.
-- Expected failures are exceptions derived from `NexusException`: `InvalidInputException`, `NotFoundException`, `RateLimitedException`, `ApiException`. The CLI maps them to stderr text and exit codes in one place.
+- Expected failures are exceptions derived from `NexusException`: `InvalidInputException`, `NotFoundException`, `RateLimitedException`, `ApiException`. The CLI maps them to stderr text and exit codes in one place (`Runner.cs`): 0 success including zero matches, 1 API or network error, 2 invalid input, 3 not found, 4 rate limited.
+- Results go to stdout, as compact text by default and JSON with `--json`. Errors go to stderr. Every list result states its total count first.
 - `NexusGraphQlClient` is the only class that talks to GraphQL v2. Phase 2 (REST v3) gets its own separate client class.
 - `FilterBuilder` builds filters as `JsonObject` and does no I/O, so it is unit tested without the network.
 - Keep it simple: no speculative abstractions, and explain any non-obvious decision in a comment.
