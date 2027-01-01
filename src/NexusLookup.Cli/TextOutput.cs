@@ -103,12 +103,12 @@ internal static class TextOutput
         var text = new StringBuilder();
         text.AppendLine(Showing(result.TotalFiles, "matching file", "matching files", result.Offset, result.FilesReturned, FindFileRequest.MaxOffset));
 
+        AppendCaveats(text, result.Caveats);
+
         if (result.Mods.Count > 0)
         {
             text.AppendLine($"The files shown are in {Number(result.Mods.Count)} mod(s).");
         }
-
-        AppendCaveats(text, result.Caveats);
 
         foreach (var mod in result.Mods)
         {

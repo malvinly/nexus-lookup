@@ -1,6 +1,11 @@
 namespace NexusLookup.Core;
 
-/// <summary>Where search phrases are looked for.</summary>
+/// <summary>
+/// Where search phrases are looked for. The member names of this enum and of
+/// <see cref="ModSort"/> are what users type (the CLI accepts them, in lower case, for
+/// --match and --sort), so renaming one changes the command line. A new member must also
+/// be handled in FilterBuilder.
+/// </summary>
 public enum MatchField
 {
     Both,
@@ -8,6 +13,7 @@ public enum MatchField
     Description,
 }
 
+/// <summary>What to order search results by. See the note on <see cref="MatchField"/> about the names.</summary>
 public enum ModSort
 {
     Relevance,
@@ -101,12 +107,12 @@ public sealed record SearchRequest
         // "title,description"). Such a value would build a filter with no phrases in it.
         if (!Enum.IsDefined(Match))
         {
-            throw new InvalidInputException("match must be one of: both, title, description.");
+            throw new InvalidInputException($"match must be one of: {Names<MatchField>()}.");
         }
 
         if (Sort is { } sort && !Enum.IsDefined(sort))
         {
-            throw new InvalidInputException("sort must be one of: relevance, downloads, endorsements, updated, created.");
+            throw new InvalidInputException($"sort must be one of: {Names<ModSort>()}.");
         }
 
         if (phrases.Count == 0
@@ -125,6 +131,10 @@ public sealed record SearchRequest
 
         return cleaned;
     }
+
+    /// <summary>An enum's names as the user types them: "both, title, description".</summary>
+    private static string Names<T>() where T : struct, Enum =>
+        string.Join(", ", Enum.GetNames<T>()).ToLowerInvariant();
 }
 
 /// <param name="TotalCount">How many mods match in total, which can be more than were returned.</param>

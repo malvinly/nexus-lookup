@@ -46,6 +46,16 @@ public class FilterBuilderTests
     }
 
     [Fact]
+    public void An_unhandled_match_value_is_refused_rather_than_searching_without_phrases()
+    {
+        // Validated() rejects such a value first. This is the second guard, for a new enum
+        // member that someone forgot to handle in the filter.
+        var request = new SearchRequest { Phrases = ["x"], Match = (MatchField)7 };
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => FilterBuilder.ModsFilter(request));
+    }
+
+    [Fact]
     public void Match_title_leaves_the_description_out()
     {
         var filter = Filter(new SearchRequest { Phrases = ["horse"], Match = MatchField.Title });

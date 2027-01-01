@@ -111,6 +111,38 @@ public class SearchTests
         Assert.Contains("not proof that no such mod exists", Assert.Single(result.Caveats));
     }
 
+    public static TheoryData<SearchRequest> EmptySearches => new()
+    {
+        new SearchRequest { Phrases = ["photo mode"], Match = MatchField.Title }, // descriptions were not searched
+        new SearchRequest { Phrases = ["photo mode"], MinDownloads = 1000 },      // a filter may have ruled a match out
+        new SearchRequest { Category = "gamplay" },                               // no phrase at all, and a typo
+    };
+
+    [Theory]
+    [MemberData(nameof(EmptySearches))]
+    public async Task The_empty_search_caveat_only_claims_what_is_true_of_every_search(SearchRequest request)
+    {
+        var handler = new FakeHandler(FakeHandler.Json(NoMods));
+        var catalog = new NexusCatalog(handler.CreateClient());
+
+        var result = await catalog.SearchAsync(request, CancellationToken.None);
+
+        var caveat = Assert.Single(result.Caveats);
+        Assert.Contains("nothing matched this exact search", caveat);
+        Assert.DoesNotContain("contains", caveat); // it must not say which fields were looked at
+    }
+
+    [Fact]
+    public async Task A_page_past_the_last_match_is_not_an_empty_result()
+    {
+        var handler = new FakeHandler(FakeHandler.Json("""{"data":{"mods":{"totalCount":70,"nodes":[]}}}"""));
+        var catalog = new NexusCatalog(handler.CreateClient());
+
+        var result = await catalog.SearchAsync(new SearchRequest { Phrases = ["lockpicking"], Offset = 100 }, CancellationToken.None);
+
+        Assert.Empty(result.Caveats);
+    }
+
     [Fact]
     public async Task A_search_that_found_something_has_no_caveats()
     {

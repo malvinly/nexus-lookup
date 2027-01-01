@@ -151,6 +151,13 @@ internal static class FilterBuilder
             group["description"] = Each(phrases, "MATCHES");
         }
 
+        // A MatchField member that is not handled above would leave the group without any
+        // phrase in it, and the search would quietly match everything.
+        if (group.Count == 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(match), match, "Unknown match field.");
+        }
+
         return group;
     }
 

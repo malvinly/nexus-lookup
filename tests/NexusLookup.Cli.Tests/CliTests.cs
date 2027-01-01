@@ -267,8 +267,12 @@ public class CliTests
         var run = await Run(handler, "find-file", "rpg_param");
 
         Assert.Equal(0, run.ExitCode);
-        Assert.StartsWith("500 matching files, showing 1-1. Use --offset 1 for more.", run.Out);
-        Assert.Contains("Note: All games were searched, so the order of these results means nothing.", run.Out);
+        // Every note comes right under the total, before anything else.
+        var lines = run.Out.Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Equal("500 matching files, showing 1-1. Use --offset 1 for more.", lines[0]);
+        Assert.StartsWith("Note: All games were searched, so the order of these results means nothing.", lines[1]);
+        Assert.StartsWith("Note: 1 of the 1 mods listed could not be looked up", lines[2]);
+        Assert.Equal("The files shown are in 1 mod(s).", lines[3]);
         Assert.Contains("[188] (name unavailable; the mod may be hidden or removed)", run.Out);
         Assert.Contains("game ID 7286", run.Out);
         Assert.Contains("- A/rpg_param.xml  (file 13327, 2 KB)", run.Out);
@@ -299,14 +303,16 @@ public class CliTests
     }
 
     [Theory]
+    [InlineData(null, true, true)] // --match left out: the default must search both
     [InlineData("both", true, true)]
     [InlineData("title", true, false)]
     [InlineData("description", false, true)]
-    public async Task Each_match_word_searches_the_fields_it_names(string word, bool title, bool description)
+    public async Task Each_match_word_searches_the_fields_it_names(string? word, bool title, bool description)
     {
         var handler = new FakeHandler(FakeHandler.Json(Mods(0)));
+        string[] args = word is null ? ["search", "--phrase", "x"] : ["search", "--phrase", "x", "--match", word];
 
-        await Run(handler, "search", "--phrase", "x", "--match", word);
+        await Run(handler, args);
 
         var phrases = Variables(handler).GetProperty("filter").GetProperty("filter")[0];
         Assert.Equal(title, phrases.TryGetProperty("nameStemmed", out _));
@@ -323,7 +329,10 @@ public class CliTests
     {
         var handler = new FakeHandler(FakeHandler.Json(Mods(0)));
 
-        await Run(handler, "search", "--phrase", "x", "--sort", word);
+        // Each word is tried where it is not already the default: relevance is the default
+        // with a phrase, downloads without one.
+        string[] filter = word == "relevance" ? ["--author", "someone"] : ["--phrase", "x"];
+        await Run(handler, ["search", .. filter, "--sort", word]);
 
         Assert.True(Variables(handler).GetProperty("sort")[0].TryGetProperty(field, out _));
     }

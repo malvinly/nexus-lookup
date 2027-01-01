@@ -76,11 +76,13 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
                 Url: ModUrl(mod.Game.DomainName, mod.ModId)))
             .ToList();
 
-        // An empty result is where a reader is most likely to conclude too much.
+        // An empty result is where a reader is most likely to conclude too much. The sentence
+        // is the same for every search, so it must only claim what is true of all of them: it
+        // cannot say which fields were searched or which filter ruled a mod out.
         var caveats = new List<string>();
-        if (data.Mods.TotalCount == 0 && search.Phrases.Count > 0)
+        if (data.Mods.TotalCount == 0)
         {
-            caveats.Add("No match is not proof that no such mod exists: it only means no title or description contains these words. Try shorter phrases and synonyms, and fewer filters.");
+            caveats.Add("No match is not proof that no such mod exists: it only means nothing matched this exact search. Try shorter phrases and synonyms, search both titles and descriptions, use fewer filters, and check the spelling of any author, category or tag.");
         }
 
         return new SearchResult(data.Mods.TotalCount, search.Offset, mods, caveats);

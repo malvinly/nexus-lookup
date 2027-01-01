@@ -21,7 +21,7 @@ internal static class SearchCommand
         var match = new Option<string>("--match")
         {
             Description = "Where to look for the phrases.",
-            DefaultValueFactory = _ => "both",
+            DefaultValueFactory = _ => nameof(MatchField.Both).ToLowerInvariant(),
         };
         match.AcceptOnlyFromAmong(StringComparer.OrdinalIgnoreCase, Words<MatchField>());
         var author = new Option<string?>("--author") { Description = "Part of the author's or uploader's name." };
