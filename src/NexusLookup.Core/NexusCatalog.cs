@@ -684,8 +684,8 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl, NexusRestClient res
     /// it is. So every character of the path that is not a letter, a digit or one of "-._~" is
     /// percent-encoded, and so is any character of the query that a signed link does not use.
     /// The '&' between the query's values stays, which is why the link still needs its quotes.
-    /// One real download used a link in this form. Its file name had only spaces to encode, so
-    /// whether the download hosts take an encoded parenthesis the same way is not verified.
+    /// Two real downloads used links in this form, one with only spaces to encode and one with
+    /// parentheses ("%28", "%29"), and both arrived whole. Other characters were not tried.
     /// A "%41" in the path comes out as "A", which is the same address. Should the API ever
     /// send a file name's own '%' unencoded, its link is already ambiguous before it gets
     /// here; refusing every '%' instead would refuse all links once the API encodes spaces.
