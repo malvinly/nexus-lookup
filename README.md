@@ -40,6 +40,16 @@ dotnet tool install --global NexusLookup.Cli --source artifacts
 
 If `nexus-lookup` is not found afterwards, open a new terminal so it picks up `%USERPROFILE%\.dotnet\tools` on your `PATH`.
 
+### Or copy a single `.exe` (Windows)
+
+This builds one file that you can copy to any folder on your `PATH`. It still needs the .NET 10 runtime, which the SDK includes.
+
+```powershell
+dotnet publish src/NexusLookup.Cli -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o artifacts/publish
+```
+
+Copy `artifacts\publish\nexus-lookup.exe`. The `.pdb` files next to it are debug symbols and are not needed. To update, publish again and overwrite the copy.
+
 ## Commands
 
 Every command prints compact text by default and JSON with `--json`. Results go to stdout; errors go to stderr. Run any command with `--help` for all of its options.
