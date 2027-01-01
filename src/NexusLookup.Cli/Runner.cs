@@ -54,7 +54,8 @@ internal static class Runner
             {
                 InvalidInputException => InvalidInput,
                 NotFoundException => NotFound,
-                RateLimitedException => RateLimited,
+                // Stopped by the API, or by this tool's own gate before anything was sent.
+                RateLimitedException or ThrottledException => RateLimited,
                 _ => ApiError,
             };
         }

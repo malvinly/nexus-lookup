@@ -17,9 +17,11 @@ public class CliTests
 {
     private sealed record CliRun(int ExitCode, string Out, string Err);
 
-    private static async Task<CliRun> Run(FakeHandler handler, params string[] args)
+    private static Task<CliRun> Run(FakeHandler handler, params string[] args) =>
+        Run(new NexusCatalog(handler.CreateClient()), args);
+
+    private static async Task<CliRun> Run(NexusCatalog catalog, params string[] args)
     {
-        var catalog = new NexusCatalog(handler.CreateClient());
         var originalOut = Console.Out;
         var originalError = Console.Error;
         using var stdout = new StringWriter();
@@ -167,6 +169,130 @@ public class CliTests
         Assert.Equal("", run.Out);
         Assert.Contains("Retry after 120 seconds", run.Err);
         Assert.Single(handler.Requests);
+    }
+
+    // The three tests below run commands through the request gate. Each command is its own
+    // process in real use. Here each gets its own gate and fake network, and all they share
+    // is the gate's state file, as processes would. The clock is the real one.
+    private static string NewStateFolder() =>
+        Path.Combine(Path.GetTempPath(), "nexus-lookup-tests", Guid.NewGuid().ToString("N"));
+
+    private static RequestGate Gate(
+        HttpMessageHandler network,
+        string stateFile,
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<DateTimeOffset>? clock = null) =>
+        new(network, stateFile, clock ?? (() => DateTimeOffset.UtcNow), delay ?? Task.Delay);
+
+    private static NexusCatalog Gated(RequestGate gate) =>
+        new(new NexusGraphQlClient(new HttpClient(gate), new NexusClientOptions { ApplicationVersion = "1.2.3" }));
+
+    private static HttpResponseMessage RateLimitedFor120Seconds()
+    {
+        var limited = FakeHandler.Json("", HttpStatusCode.TooManyRequests);
+        limited.Headers.Add("Retry-After", "120");
+        return limited;
+    }
+
+    [Fact]
+    public async Task After_a_rate_limit_the_next_command_exits_4_without_sending_anything()
+    {
+        var folder = NewStateFolder();
+        var stateFile = Path.Combine(folder, "throttle.json");
+
+        try
+        {
+            var first = await Run(
+                Gated(Gate(new FakeHandler(RateLimitedFor120Seconds()), stateFile)), "search", "--phrase", "x");
+            Assert.Equal(4, first.ExitCode);
+            Assert.Contains("Retry after 120 seconds", first.Err);
+
+            var network = new FakeHandler(FakeHandler.Json(Mods(0)));
+            var second = await Run(Gated(Gate(network, stateFile)), "search", "--phrase", "x");
+
+            Assert.Equal(4, second.ExitCode);
+            Assert.Equal("", second.Out);
+            Assert.StartsWith("error: The Nexus Mods API answered an earlier request with HTTP 429", second.Err);
+            Assert.Contains("This request was not sent. Try again in ", second.Err);
+            Assert.Empty(network.Requests);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_refusal_partway_through_find_file_exits_4_with_nothing_on_stdout()
+    {
+        var folder = NewStateFolder();
+        var stateFile = Path.Combine(folder, "throttle.json");
+
+        try
+        {
+            // find-file sends two requests here. The first is answered. While the second waits
+            // for its turn, another process is rate limited, so the second is never sent.
+            var network = new FakeHandler(
+                FakeHandler.Json("""{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":13327,"filePath":"A/rpg_param.xml","fileSize":"2048"}]}}}"""),
+                FakeHandler.Json("""{"data":{"legacyMods":{"totalCount":0,"nodes":[]},"modFilesByUid":{"totalCount":0,"nodes":[]}}}"""));
+            // The clock stands still here, so the second request always has to wait for its
+            // turn, however slowly the test runs. With the real clock it would not wait on a
+            // machine that took more than a second between the two.
+            var now = new DateTimeOffset(2027, 1, 1, 12, 30, 0, TimeSpan.Zero);
+            var otherWasRateLimited = false;
+            var gate = Gate(
+                network,
+                stateFile,
+                async (_, _) =>
+                {
+                    var other = Gate(
+                        new FakeHandler(RateLimitedFor120Seconds()), stateFile, (_, _) => Task.CompletedTask, () => now);
+                    await new HttpMessageInvoker(other).SendAsync(
+                        new HttpRequestMessage(HttpMethod.Post, "https://api.nexusmods.com/v2/graphql"), CancellationToken.None);
+                    otherWasRateLimited = true;
+                },
+                () => now);
+
+            var run = await Run(Gated(gate), "find-file", "rpg_param");
+
+            Assert.True(otherWasRateLimited);
+            Assert.Equal(4, run.ExitCode);
+            Assert.Equal("", run.Out); // no half result from the one request that was answered
+            Assert.Contains("This request was not sent. Try again in ", run.Err);
+            Assert.Single(network.Requests);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_state_file_that_cannot_be_written_exits_1_without_sending_anything()
+    {
+        var folder = NewStateFolder();
+        var stateFile = Path.Combine(folder, "throttle.json");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(stateFile, "{}");
+        File.SetAttributes(stateFile, FileAttributes.ReadOnly);
+
+        try
+        {
+            var network = new FakeHandler(FakeHandler.Json(Mods(0)));
+
+            var run = await Run(Gated(Gate(network, stateFile)), "search", "--phrase", "x");
+
+            Assert.Equal(1, run.ExitCode);
+            Assert.Equal("", run.Out);
+            Assert.StartsWith("error: Could not use the file this tool keeps to stay under the Nexus Mods API's rate limit", run.Err);
+            Assert.Contains("This request was not sent.", run.Err);
+            Assert.Empty(network.Requests);
+        }
+        finally
+        {
+            File.SetAttributes(stateFile, FileAttributes.Normal);
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Fact]

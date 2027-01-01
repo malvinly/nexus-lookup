@@ -99,7 +99,7 @@ A value with a slash is matched against the whole path; anything else against th
 | 1 | API or network error |
 | 2 | Invalid input |
 | 3 | Game or mod not found |
-| 4 | Rate limited by the API (the message says how long to wait) |
+| 4 | Rate limited, by the API or by the tool's own request limit (the message says how long to wait) |
 | 130 | Cancelled (Ctrl+C) |
 
 ## Known limits
@@ -116,7 +116,10 @@ A value with a slash is matched against the whole path; anything else against th
 - An empty value such as `--phrase ""` or `--game ""` is an error rather than "not given", so a script with an empty variable cannot silently widen a search.
 - `show` builds links for required mods only when they belong to the same game.
 - A `*` in a phrase, file name, game name, author, category or tag is an error: partial matching is built in, and the API would search for the `*` as text.
-- On HTTP 429 the tool reports the API's `Retry-After` value and stops. It never retries on its own. The documented limits are 20,000 requests a day, then 500 an hour.
+- The tool keeps itself well under the API's rate limit. The documented limits are 20,000 requests in 24 hours, then 500 an hour, and responses to requests without a key do not say how much is left. So the tool counts its own requests in a small file, `.nexus-lookup/throttle.json` in your user profile folder, which every running copy shares. Requests start at least one second apart: commands started together take turns, and `show` and `find-file`, which send two or three requests, take a second or two longer. After 300 requests in an hour, or when a request would have to wait more than ten seconds for its turn, the command stops with exit code 4 and says when to try again. When the hourly count is used up, that is the moment a whole command fits again (three requests), not just one request. There are no options to change these numbers.
+- On HTTP 429 the tool reports the API's `Retry-After` value and stops. It never retries on its own, and until that wait is over every later command stops with exit code 4 without sending anything. When the API gives no `Retry-After`, the wait lasts until the next full hour GMT, which is when the documented hourly quota starts again, and the error says so. A wait of more than 24 hours is cut to 24 hours, so a wrong header or a wrong clock cannot stop the tool for days.
+- A refusal can come partway through `show` or `find-file`, after an earlier request of the same command was answered. The command then fails as a whole and prints no partial result.
+- If the throttle file cannot be opened or written, the command fails with exit code 1 and sends nothing. Deleting the file resets the count and any wait in progress.
 - Only `api.nexusmods.com` is called, and redirects are not followed. The tool never reads nexusmods.com pages and performs no write operations.
 
 ## Use with Claude Code
@@ -143,7 +146,7 @@ To let Claude Code run the tool without asking each time, add these rules to `pe
 ## How the code is organized
 
 - `src/NexusLookup.Core` holds everything that is not specific to a command line: the API client, filter building, text cleanup, typed request and result models, and error types.
-- `src/NexusLookup.Cli` parses arguments, calls Core and prints the result. It contains no search logic.
+- `src/NexusLookup.Cli` parses arguments, calls Core and prints the result. It contains no search logic. It also holds the request gate (`RequestGate.cs`), which every request passes through on its way out.
 - `tests/NexusLookup.Cli.Tests` runs whole command lines against a fake network and checks what is printed and which exit code comes back.
 - `tests/NexusLookup.Core.Tests` tests Core with a fake `HttpMessageHandler`. A few live smoke tests call the real API and only run when you opt in:
 
@@ -159,7 +162,7 @@ Core was written so that another host can use it unchanged. A future `NexusLooku
 2. Expose each `NexusCatalog` method as one tool: `SearchAsync`, `GetModAsync`, `FindFileAsync` and `FindGamesAsync`. Each takes a typed request and a `CancellationToken` and returns a typed result that serializes straight to JSON.
 3. Catch `NexusException` and map its subtypes (`InvalidInputException`, `NotFoundException`, `RateLimitedException`, `ApiException`) to MCP tool errors.
 
-Validation and limits live in Core, so the MCP server would enforce the same rules as the CLI without repeating them. Core never reads the console, arguments, environment variables or exit codes.
+Validation and limits live in Core, so the MCP server would enforce the same rules as the CLI without repeating them. The request gate is the exception: it is part of the CLI project today, and an MCP server would have to put the same gate, with the same state file, into its `HttpClient` so that both hosts share one budget. Core never reads the console, arguments, environment variables or exit codes.
 
 ## License
 
