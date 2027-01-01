@@ -62,6 +62,9 @@ public sealed record SearchRequest
     /// <summary>Null picks relevance when there are phrases, and downloads when there are none.</summary>
     public ModSort? Sort { get; init; }
 
+    /// <summary>The order actually used. Relevance only means something when there is text to be relevant to.</summary>
+    internal ModSort EffectiveSort => Sort ?? (Phrases.Count > 0 ? ModSort.Relevance : ModSort.Downloads);
+
     public int Limit { get; init; } = 20;
 
     public int Offset { get; init; }
@@ -91,7 +94,8 @@ public sealed record SearchRequest
         if (phrases.FirstOrDefault(p => p.Contains('*')) is { } starred)
         {
             // The API adds wildcards itself. A literal '*' in the value would be searched for as text.
-            throw new InvalidInputException($"Remove '*' from the phrase '{starred}'. Partial matching is already built in.");
+            // Same advice as Input.NoWildcard. Just removing the '*' is not always right: "kingdom*deliverance" would become text that matches nothing.
+            throw new InvalidInputException($"'*' is not a wildcard in the phrase '{starred}'. Partial matching is already built in: give one part of the text, without the '*'.");
         }
 
         var cleaned = this with

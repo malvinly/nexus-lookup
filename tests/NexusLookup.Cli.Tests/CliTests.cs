@@ -276,7 +276,7 @@ public class CliTests
         Assert.StartsWith("Note: Unknown: 1 of the 1 uploads shown could not be looked up", lines[2]);
         Assert.StartsWith("Note: 1 of the 1 mods listed could not be looked up", lines[3]);
         Assert.Equal("The files shown are in 1 mod(s).", lines[4]);
-        Assert.Contains("[188] (name unavailable; the mod may be hidden or removed)", run.Out);
+        Assert.Contains("[188] (name unavailable: the mod could not be looked up)", run.Out);
         Assert.Contains("game ID 7286", run.Out);
         Assert.Contains("- A/rpg_param.xml  (file 13327, category unknown, 2 KB)", run.Out);
     }
@@ -285,14 +285,17 @@ public class CliTests
     public async Task Find_file_prints_a_named_mod_and_sends_its_paging_options()
     {
         const string files = """{"data":{"modFileContents":{"totalCount":2,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"},{"gameId":7286,"modId":189,"fileId":2,"filePath":"a.xml","fileSize":"1"}]}}}""";
-        const string mods = """{"data":{"legacyMods":{"totalCount":2,"nodes":[{"modId":188,"name":"Weightless Items","author":"Someone","downloads":1234,"adultContent":true,"game":{"id":7286,"domainName":"kingdomcomedeliverance2"}},{"modId":189,"name":"No Author","author":null,"downloads":5,"adultContent":false,"game":{"id":7286,"domainName":"kingdomcomedeliverance2"}}]},"modFilesByUid":{"totalCount":2,"nodes":[{"fileId":1,"category":"MAIN","game":{"id":7286}},{"fileId":2,"category":"OLD_VERSION","game":{"id":7286}}]}}}""";
+        const string mods = """{"data":{"legacyMods":{"totalCount":2,"nodes":[{"modId":188,"name":"Weightless Items","author":"Someone","downloads":1234,"adultContent":true,"status":"published","game":{"id":7286,"domainName":"kingdomcomedeliverance2"}},{"modId":189,"name":"No Author","author":null,"downloads":5,"adultContent":false,"status":"hidden","game":{"id":7286,"domainName":"kingdomcomedeliverance2"}}]},"modFilesByUid":{"totalCount":2,"nodes":[{"fileId":1,"category":"MAIN","game":{"id":7286}},{"fileId":2,"category":"OLD_VERSION","game":{"id":7286}}]}}}""";
         var handler = new FakeHandler(FakeHandler.Json(files), FakeHandler.Json(mods));
 
         var run = await Run(handler, "find-file", "a.xml", "--limit", "7", "--offset", "14");
 
         Assert.Equal(0, run.ExitCode);
         Assert.Contains("[188] Weightless Items  (by Someone, 1,234 downloads)  [ADULT]", run.Out);
-        Assert.Contains("[189] No Author  (5 downloads)", run.Out); // no stray comma when the author is unknown
+        // No stray comma when the author is unknown. The mod is hidden, so it is marked and counted.
+        Assert.Contains("[189] No Author  (5 downloads)  [HIDDEN]", run.Out);
+        Assert.Contains("Note: Not available: the status hidden, removed, not_published or wastebinned is shown for 1 of the 2 mods listed. Such a mod is not offered for download.", run.Out);
+        Assert.DoesNotContain("[ADULT]  [", run.Out); // the published mod carries no status mark
         Assert.Contains("https://www.nexusmods.com/kingdomcomedeliverance2/mods/188", run.Out);
         // Each match shows its upload's category, and the note counts the ones that are not current.
         Assert.Contains("- a.xml  (file 1, MAIN, 1 B)", run.Out);
@@ -300,6 +303,26 @@ public class CliTests
         Assert.Contains("Note: Not current: 1 of the 2 uploads shown", run.Out);
         Assert.Equal(7, Variables(handler).GetProperty("count").GetInt32());
         Assert.Equal(14, Variables(handler).GetProperty("offset").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("hidden", "  [HIDDEN]", "Not available:")]
+    [InlineData("under_review", "  [UNDER_REVIEW]", "Unknown status:")] // a status the tool does not know
+    [InlineData("", "  [STATUS UNKNOWN]", "Unknown status:")]
+    public async Task Find_file_marks_a_mod_that_is_not_published_in_text_and_json(string status, string mark, string note)
+    {
+        const string files = """{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"}]}}}""";
+        var lookup = """{"data":{"legacyMods":{"totalCount":1,"nodes":[{"modId":188,"name":"Weightless Items","author":"Someone","downloads":1234,"adultContent":false,"status":"STATUS","game":{"id":7286,"domainName":"kingdomcomedeliverance2"}}]},"modFilesByUid":{"totalCount":1,"nodes":[{"fileId":1,"category":"MAIN","game":{"id":7286}}]}}}""".Replace("STATUS", status);
+
+        var text = await Run(new FakeHandler(FakeHandler.Json(files), FakeHandler.Json(lookup)), "find-file", "a.xml");
+        var json = await Run(new FakeHandler(FakeHandler.Json(files), FakeHandler.Json(lookup)), "find-file", "a.xml", "--json");
+
+        Assert.Contains("[188] Weightless Items  (by Someone, 1,234 downloads)" + mark, text.Out);
+        Assert.Contains("Note: " + note, text.Out);
+        // JSON readers get the status itself: the note only gives a count.
+        var root = JsonDocument.Parse(json.Out).RootElement;
+        Assert.Equal(status, root.GetProperty("mods")[0].GetProperty("status").GetString());
+        Assert.Contains(root.GetProperty("caveats").EnumerateArray(), c => c.GetString()!.StartsWith(note));
     }
 
     [Fact]
@@ -315,6 +338,20 @@ public class CliTests
         var matches = JsonDocument.Parse(run.Out).RootElement.GetProperty("mods")[0].GetProperty("files");
         Assert.Equal("MAIN", matches[0].GetProperty("category").GetString());
         Assert.Equal(JsonValueKind.Null, matches[1].GetProperty("category").ValueKind);
+    }
+
+    [Theory]
+    [InlineData(false, "DESC")] // the default: newest mods first
+    [InlineData(true, "ASC")]
+    public async Task Find_file_oldest_first_reaches_the_request(bool oldestFirst, string direction)
+    {
+        var handler = new FakeHandler(FakeHandler.Json("""{"data":{"modFileContents":{"totalCount":0,"nodes":[]}}}"""));
+        string[] args = oldestFirst ? ["find-file", "a.xml", "--oldest-first"] : ["find-file", "a.xml"];
+
+        var run = await Run(handler, args);
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal(direction, Variables(handler).GetProperty("sort")[0].GetProperty("modId").GetProperty("direction").GetString());
     }
 
     [Fact]

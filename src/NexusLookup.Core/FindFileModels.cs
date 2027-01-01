@@ -26,6 +26,14 @@ public sealed record FindFileRequest
 
     public int Offset { get; init; }
 
+    /// <summary>
+    /// Lists the oldest mods first instead of the newest. When a file belongs to one
+    /// particular mod, such as a plugin named after it, that mod is usually among the oldest,
+    /// and the default order puts its patches and translations ahead of it. A base-game file
+    /// has no such original. Only meaningful with a game, because mod IDs are numbered per game.
+    /// </summary>
+    public bool OldestFirst { get; init; }
+
     internal FindFileRequest Validated()
     {
         // Archive listings use forward slashes, so accept Windows-style paths too.
@@ -56,11 +64,17 @@ public sealed record FindFileResult(
     int TotalFiles, int Offset, int FilesReturned, IReadOnlyList<ModFileMatches> Mods, IReadOnlyList<string> Caveats);
 
 /// <summary>
-/// One mod and its matching files. When the mod could not be looked up, which happens for
-/// hidden or removed mods, Name, Author, Downloads and AdultContent are null. Test Name to
-/// tell: Author and AdultContent can also be null for a mod that was found. GameDomain and
-/// Url are null only when the mod was not looked up and no game was given.
+/// One mod and its matching files. When the mod could not be looked up (the API returned
+/// nothing for its ID), Name, Author, Downloads, AdultContent and Status are null. Test Name
+/// to tell: Author and AdultContent can also be null for a mod that was found. GameDomain
+/// and Url are null only when the mod was not looked up and no game was given.
 /// </summary>
+/// <param name="Status">
+/// The mod's status as Nexus names it. <see cref="ModStatus.Published"/> is the only one that
+/// means the mod can be opened and downloaded. The file index also lists files of mods with
+/// the statuses <see cref="ModStatus.IsUnavailable"/> knows. Any other value is one this
+/// code has never seen: whether such a mod can be downloaded is not known.
+/// </param>
 public sealed record ModFileMatches(
     int GameId,
     string? GameDomain,
@@ -69,6 +83,7 @@ public sealed record ModFileMatches(
     string? Author,
     int? Downloads,
     bool? AdultContent,
+    string? Status,
     string? Url,
     IReadOnlyList<FileMatch> Files);
 
@@ -77,6 +92,25 @@ public sealed record ModFileMatches(
 /// <param name="Category">
 /// The upload's category as Nexus names it. MAIN, UPDATE, OPTIONAL and MISCELLANEOUS are
 /// current; OLD_VERSION, ARCHIVED and REMOVED are not. Null when the upload could not be
-/// looked up, so it is not known whether it is current. The same goes for any other value.
+/// looked up, so it is not known whether it is current. Treat a value not listed here as
+/// unknown too: this code does not know whether such an upload is current.
 /// </param>
 public sealed record FileMatch(int FileId, string Path, long SizeBytes, string? Category);
+
+/// <summary>
+/// What this code knows about the values of <see cref="ModFileMatches.Status"/>. Kept in one
+/// place so that Core's caveats and a host's own marks cannot disagree.
+/// </summary>
+public static class ModStatus
+{
+    /// <summary>The only status that means a mod can be opened and downloaded.</summary>
+    public const string Published = "published";
+
+    /// <summary>
+    /// True for the statuses seen on mods that cannot be opened or found by search. Checked
+    /// against the live API. A status that is neither this nor published is unfamiliar, and
+    /// is reported as unknown rather than guessed at, like an unfamiliar upload category.
+    /// </summary>
+    public static bool IsUnavailable(string status) =>
+        status is "hidden" or "removed" or "not_published" or "wastebinned";
+}

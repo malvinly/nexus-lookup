@@ -2,8 +2,8 @@ namespace NexusLookup.Core.Tests;
 
 /// <summary>
 /// A test that calls the real Nexus Mods API. It is skipped unless the environment
-/// variable NEXUS_LOOKUP_LIVE is set to 1, so a plain "dotnet test" and CI never touch
-/// the network.
+/// variable NEXUS_LOOKUP_LIVE is set to 1, so a plain "dotnet test" never touches the
+/// network.
 /// </summary>
 public sealed class LiveFactAttribute : FactAttribute
 {
@@ -148,5 +148,85 @@ public class LiveTests
         Assert.True(files.Count(f => f.Category is null) <= files.Count / 10);
         Assert.Contains(files, f => f.Category is "OLD_VERSION" or "ARCHIVED");
         Assert.Contains(files, f => f.Category is "MAIN");
+    }
+
+    private const string Fallout4 = "fallout4";
+
+    /// <summary>A need in plain words, and the known mod that should come up for it.</summary>
+    private sealed record RecallCase(int ModId, string Mod, params string[] Phrases);
+
+    // A second game, so recall is not only measured with lockpicking terms in KCD2. To keep
+    // the choice of mods neutral, these are the 13 most-downloaded Fallout 4 mods on
+    // 2027-01-01, less one that is a patch bundle for a mod collection and one known miss:
+    // Armorsmith Extended matched neither "armor over clothes" nor "wear armor over outfits".
+    // The phrases say what each mod does and were written from its summary. None of them
+    // matches its mod's title (a title-only search found no mod of the eleven), so a hit
+    // shows that description matching works, not that title words find titles.
+    private static readonly RecallCase[] MostDownloaded =
+    [
+        new(15, "Caliente's Beautiful Bodies Enhancer", "body replacer", "female body"),
+        new(6091, "Armor and Weapon Keywords Community Resource", "standardized framework", "master file for armor"),
+        new(4598, "Unofficial Fallout 4 Patch", "bug fixes", "bugfixing"),
+        new(21497, "Mod Configuration Menu", "settings page", "mod settings"),
+        new(65720, "Fallout 4 HD Overhaul 2k", "high resolution textures", "texture pack"),
+        new(12631, "LooksMenu", "character creation", "face presets"),
+        new(25, "BodySlide and Outfit Studio", "customizing bodies", "converting outfits"),
+        new(42147, "Fallout 4 Script Extender", "scripting capabilities", "expands scripting"),
+        new(4472, "True Storms", "weather overhaul", "dust storms"),
+        new(20309, "HUDFramework", "UI elements", "custom widgets"),
+        new(1235, "Full Dialogue Interface", "full lines", "what your character says"),
+    ];
+
+    /// <summary>Runs each case and returns the names of the mods that were not on the first page of 20.</summary>
+    private static async Task<List<string>> MissedOnTheFirstPage(ModSort? sort, RecallCase[] cases)
+    {
+        var catalog = CreateCatalog();
+        var missed = new List<string>();
+        foreach (var c in cases)
+        {
+            var result = await catalog.SearchAsync(
+                new SearchRequest { GameDomain = Fallout4, Phrases = c.Phrases, Sort = sort }, CancellationToken.None);
+
+            if (result.Mods.All(m => m.ModId != c.ModId))
+            {
+                missed.Add($"{c.Mod} ({c.ModId}), {result.TotalCount} matches");
+            }
+        }
+
+        return missed;
+    }
+
+    [LiveFact]
+    public async Task Sorting_by_downloads_finds_the_well_known_mods_that_relevance_order_misses()
+    {
+        var byDownloads = await MissedOnTheFirstPage(ModSort.Downloads, MostDownloaded);
+        var byRelevance = await MissedOnTheFirstPage(sort: null, MostDownloaded);
+
+        // On 2027-01-01 downloads order had all eleven in the top three. The first page of 20
+        // leaves room for drift.
+        Assert.Empty(byDownloads);
+
+        // Relevance order had five on the first page and six outside the first 80. This is why
+        // search warns about relevance order and the skill says to repeat a broad search sorted
+        // by downloads. If this fails, relevance order has improved and that advice can be
+        // looked at again.
+        Assert.NotEmpty(byRelevance);
+    }
+
+    [LiveFact]
+    public async Task Oldest_first_puts_the_original_mod_ahead_of_its_repacks_and_translations()
+    {
+        // "LooksMenu.esp" had 134 matching files on 2027-01-01. Newest first, the list opened with
+        // a repack and a translation; oldest first, with LooksMenu itself (mod 12631).
+        var catalog = CreateCatalog();
+        var newest = await catalog.FindFileAsync(
+            new FindFileRequest { Pattern = "LooksMenu.esp", GameDomain = Fallout4, Limit = 20 }, CancellationToken.None);
+        var oldest = await catalog.FindFileAsync(
+            new FindFileRequest { Pattern = "LooksMenu.esp", GameDomain = Fallout4, Limit = 20, OldestFirst = true }, CancellationToken.None);
+
+        Assert.NotEqual(12631, newest.Mods[0].ModId);
+        Assert.Equal(12631, oldest.Mods[0].ModId);
+        Assert.Equal("LooksMenu", oldest.Mods[0].Name);
+        Assert.Equal("published", oldest.Mods[0].Status);
     }
 }

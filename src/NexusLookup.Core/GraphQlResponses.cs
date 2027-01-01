@@ -101,6 +101,6 @@ internal sealed record FileLookupData(Page<LegacyMod> LegacyMods, Page<FileCateg
 internal sealed record FileCategoryNode(int FileId, string Category, GameIdOnly Game);
 
 internal sealed record LegacyMod(
-    int ModId, string Name, string? Author, int Downloads, bool? AdultContent, GameIdRef Game);
+    int ModId, string Name, string? Author, int Downloads, bool? AdultContent, string Status, GameIdRef Game);
 
 internal sealed record GameIdRef(int Id, string DomainName);

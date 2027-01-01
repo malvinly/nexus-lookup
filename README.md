@@ -89,7 +89,7 @@ nexus-lookup find-file rpg_param --game kingdomcomedeliverance2
 nexus-lookup find-file Libs/Tables/rpg/rpg_param.xml
 ```
 
-A value with a slash is matched against the whole path; anything else against the file name. Matching is partial and ignores case. The total counts matching files, not mods. With `--game`, the newest mods come first. Without it, all games are searched and the order means nothing, because mod IDs are numbered per game.
+A value with a slash is matched against the whole path; anything else against the file name. Matching is partial and ignores case. The total counts matching files, not mods. With `--game`, the newest mods come first. Add `--oldest-first` to reverse that: when a file belongs to one particular mod, such as a plugin named after it, that mod is usually among the oldest, and its patches and translations would otherwise come first. Without `--game`, all games are searched and the order means nothing, because mod IDs are numbered per game.
 
 ### Exit codes
 
@@ -108,17 +108,16 @@ A value with a slash is matched against the whole path; anything else against th
 - The API returns at most 80 results per call. Paging is capped at an offset of 1000 on purpose: this is a lookup tool, not a crawler.
 - Search depends on what authors wrote. A mod whose name and description never mention your words will not be found, so try several short synonyms before concluding that nothing exists. The one-line summary shown with each result is not searched: the API has no filter for it.
 - A search hit is a candidate, not a confirmation. Every word of a phrase must be present, but they can be anywhere in a long description, so read the summary or run `show` before concluding that a mod does what you are looking for.
-- `find-file` lists the files inside an uploaded archive, but not what is inside a packed file such as a `.pak`. The file index also covers old and archived uploads, so each match is labeled with its upload's category: `MAIN`, `UPDATE`, `OPTIONAL` and `MISCELLANEOUS` are current, `OLD_VERSION`, `ARCHIVED` and `REMOVED` are not. A match in a current upload shows that the mod ships the file, while no match proves little. A mod's matches can be split across pages, so its current upload may be on a different page from its old ones.
-- `find-file` cannot sort by relevance, because the API offers no such order for files. With `--game` it lists the newest mods first; without `--game` the order means nothing, and for a common file name only the first 1,080 files can be reached.
-- `find-file` cannot show the name of a hidden or removed mod. Such mods are listed by ID only.
-- `search` and `find-file` print `Note:` lines (a `caveats` list in JSON) when a result is easy to over-read: when nothing matched, when file matches are in old uploads, when all games were searched for a file, and when some mods or uploads could not be looked up. `games` does the same when nothing matched.
+- When many mods match, the default relevance order can leave the best-known mod far down the list. Sorting by downloads usually brings it back: in Fallout 4, "character creation" and "face presets" together matched 2,314 mods, and LooksMenu was not in the first 80 by relevance but second with `--sort downloads`. Sorting by downloads has the opposite blind spot: it pushes small and new mods down. `search` prints a note naming the blind spot of the order used whenever a phrase search has more matches than it shows.
+- `find-file` lists the files inside an uploaded archive, but not what is inside a packed file such as a `.pak`. Some mods are missing from the file index altogether. The file index also covers old and archived uploads, so each match is labeled with its upload's category: `MAIN`, `UPDATE`, `OPTIONAL` and `MISCELLANEOUS` are current, `OLD_VERSION`, `ARCHIVED` and `REMOVED` are not. A match in a current upload shows that the mod ships the file, while no match proves little. A mod's matches can be split across pages, so its current upload may be on a different page from its old ones.
+- `find-file` cannot sort by relevance, because the API offers no such order for files. With `--game` it lists the newest mods first, or the oldest with `--oldest-first`; without `--game` the order means nothing, and for a common file name only the first 1,080 files can be reached.
+- `find-file` can list a mod that is hidden, removed or was never published, because the file index still holds its files. Such a mod is marked with its status (for example `[HIDDEN]`, `status` in JSON) and a note counts them. A status the tool does not know is marked too, and the note then says that it is not known whether the mod can be downloaded. A mod the API returns nothing for is listed by ID only.
+- `search` and `find-file` print `Note:` lines (a `caveats` list in JSON) when a result is easy to over-read: when nothing matched, when a phrase search has more matches than it shows, when file matches are in old uploads, when only part of the file matches is shown, when all games were searched for a file, when a listed mod is not published, and when some mods or uploads could not be looked up. `games` does the same when nothing matched.
 - An empty value such as `--phrase ""` or `--game ""` is an error rather than "not given", so a script with an empty variable cannot silently widen a search.
 - `show` builds links for required mods only when they belong to the same game.
 - A `*` in a phrase, file name, game name, author, category or tag is an error: partial matching is built in, and the API would search for the `*` as text.
 - On HTTP 429 the tool reports the API's `Retry-After` value and stops. It never retries on its own. The documented limits are 20,000 requests a day, then 500 an hour.
 - Only `api.nexusmods.com` is called, and redirects are not followed. The tool never reads nexusmods.com pages and performs no write operations.
-
-Planned but not built: `deps` (file-level dependencies) and `download-link`, which need the REST v3 API and a personal API key.
 
 ## Use with Claude Code
 

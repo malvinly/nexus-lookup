@@ -113,8 +113,8 @@ internal static class TextOutput
         foreach (var mod in result.Mods)
         {
             var details = mod.Name is null
-                ? "(name unavailable; the mod may be hidden or removed)"
-                : $"{mod.Name}  ({(string.IsNullOrWhiteSpace(mod.Author) ? "" : $"by {mod.Author}, ")}{Number(mod.Downloads ?? 0)} downloads){Adult(mod.AdultContent ?? false)}";
+                ? "(name unavailable: the mod could not be looked up)"
+                : $"{mod.Name}  ({(string.IsNullOrWhiteSpace(mod.Author) ? "" : $"by {mod.Author}, ")}{Number(mod.Downloads ?? 0)} downloads){Adult(mod.AdultContent ?? false)}{NotPublished(mod.Status)}";
 
             text.AppendLine();
             text.AppendLine($"[{mod.ModId}] {details}");
@@ -204,6 +204,13 @@ internal static class TextOutput
     private static string By(string? author) => string.IsNullOrWhiteSpace(author) ? "" : $", by {author}";
 
     private static string Adult(bool adult) => adult ? "  [ADULT]" : "";
+
+    /// <summary>
+    /// Marks a mod whose status is not published, for example "  [HIDDEN]". Core's caveats
+    /// say what the mark means; ModStatus keeps the two in step.
+    /// </summary>
+    private static string NotPublished(string? status) =>
+        status is null or ModStatus.Published ? "" : $"  [{(status.Length == 0 ? "STATUS UNKNOWN" : status.ToUpperInvariant())}]";
 
     // Invariant culture, so output looks the same on every machine.
     private static string Number(long value) => value.ToString("N0", CultureInfo.InvariantCulture);

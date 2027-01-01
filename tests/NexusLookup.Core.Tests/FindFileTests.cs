@@ -18,12 +18,12 @@ public class FindFileTests
 
     private const string OneMod =
         """
-        {"modId":188,"name":"Weightless Items","author":"Someone","downloads":1234,"adultContent":false,
+        {"modId":188,"name":"Weightless Items","author":"Someone","downloads":1234,"adultContent":false,"status":"published",
          "game":{"id":7286,"domainName":"kingdomcomedeliverance2"}}
         """;
 
-    // The second request's answer. Mod 96 is deliberately missing, as happens for hidden mods,
-    // and so is upload 1447. Upload 369 is an old version.
+    // The second request's answer. Mod 96 is deliberately missing, as happens for an ID the
+    // API has no mod for, and so is upload 1447. Upload 369 is an old version.
     private const string Mods =
         """{"data":{"legacyMods":{"totalCount":1,"nodes":[""" + OneMod + """]},"modFilesByUid":{"totalCount":2,"nodes":[{"fileId":13327,"category":"MAIN","game":{"id":7286}},{"fileId":369,"category":"OLD_VERSION","game":{"id":7286}}]}}}""";
 
@@ -48,14 +48,16 @@ public class FindFileTests
         Assert.Equal(203, result.TotalFiles);
         Assert.Equal(3, result.FilesReturned);
         Assert.Equal(2, result.Mods.Count);
-        // A game was given, so there is no caveat about the order. The three here are about
-        // the old upload, the upload that was not looked up, and the mod that was not.
-        Assert.Equal(3, result.Caveats.Count);
-        Assert.StartsWith("Not current: 1 of the 3 uploads shown (marked OLD_VERSION, ARCHIVED or REMOVED).", result.Caveats[0]);
+        // A game was given and 203 files match but 3 are shown, so the first caveat says which
+        // order this partial result is in. The other three are about the old upload, the
+        // upload that was not looked up, and the mod that was not.
+        Assert.Equal(4, result.Caveats.Count);
+        Assert.Equal("Not all matches are shown. They are listed newest mod first. If the file belongs to one particular mod, such as a plugin named after it, that mod is usually among the oldest: list the oldest first to reach it.", result.Caveats[0]);
+        Assert.StartsWith("Not current: 1 of the 3 uploads shown (marked OLD_VERSION, ARCHIVED or REMOVED).", result.Caveats[1]);
         // 203 files match and 3 are shown, so the note warns that a mod's matches may continue elsewhere.
-        Assert.EndsWith("Not all matches are shown here, so a mod's current upload may be on another page.", result.Caveats[0]);
-        Assert.StartsWith("Unknown: 1 of the 3 uploads shown could not be looked up", result.Caveats[1]);
-        Assert.StartsWith("1 of the 2 mods listed could not be looked up", result.Caveats[2]);
+        Assert.EndsWith("Not all matches are shown here, so a mod's current upload may be on another page.", result.Caveats[1]);
+        Assert.StartsWith("Unknown: 1 of the 3 uploads shown could not be looked up", result.Caveats[2]);
+        Assert.Equal("1 of the 2 mods listed could not be looked up (the API returned nothing for them), so their names, status and adult flag are unknown.", result.Caveats[3]);
 
         var named = result.Mods[0];
         Assert.Equal(188, named.ModId);
@@ -110,6 +112,9 @@ public class FindFileTests
         // Without an explicit count the API would return only its default page of 20.
         Assert.Equal(2, Variables(handler, 2).GetProperty("modCount").GetInt32());
         Assert.Contains("legacyMods(ids: $ids, count: $modCount)", Query(handler, 2));
+        // The fake answers with a status whatever is asked, so pin that the query asks for it:
+        // without it the real answer would fail to parse and every find-file with matches would fail.
+        Assert.Contains("nodes { modId name author downloads adultContent status game { id domainName } }", Query(handler, 2));
 
         // The same request asks for each upload's category. A uid is (gameId << 32) | fileId.
         var uids = Variables(handler, 2).GetProperty("uids");
@@ -150,6 +155,90 @@ public class FindFileTests
         Assert.Contains("Looking up the matching mods and uploads failed", ex.Message);
     }
 
+    [Fact]
+    public async Task Oldest_first_reverses_the_mod_order_and_the_caveat_follows()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Files), FakeHandler.Json(Mods));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "rpg_param", OldestFirst = true });
+
+        // Lowest mod ID first. The other two keys stay as they are.
+        var sort = Variables(handler, 0).GetProperty("sort");
+        Assert.Equal("ASC", sort[0].GetProperty("modId").GetProperty("direction").GetString());
+        Assert.Equal("ASC", sort[1].GetProperty("gameId").GetProperty("direction").GetString());
+        Assert.Equal("DESC", sort[2].GetProperty("fileId").GetProperty("direction").GetString());
+        Assert.EndsWith("Give a game to get its oldest mods first.", result.Caveats[0]);
+        // No game was given, but 203 files match and 3 are shown: paging without the order
+        // would jump to the other end of the list, so the result still says to keep it.
+        Assert.Equal("Not all matches are shown, and they are in oldest-first order: keep that order when paging, because the same offset means other files in the default order.", result.Caveats[1]);
+    }
+
+    [Fact]
+    public async Task A_partial_oldest_first_result_says_to_keep_that_order_when_paging()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(Files), FakeHandler.Json(Mods));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "rpg_param", GameDomain = "kingdomcomedeliverance2", OldestFirst = true });
+
+        Assert.Equal("Not all matches are shown, and they are in oldest-first order: keep that order when paging, because the same offset means other files in the default order.", result.Caveats[0]);
+    }
+
+    [Fact]
+    public async Task The_last_page_still_warns_that_a_current_upload_may_be_on_another_page()
+    {
+        // Three files match and this is the third, at offset 2. No page follows, but the mod's
+        // current upload may be on the page before, so the warning must not depend on the offset.
+        var files = """{"data":{"modFileContents":{"totalCount":3,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"}]}}}""";
+        var lookup = """{"data":{"legacyMods":{"totalCount":1,"nodes":[""" + OneMod + """]},"modFilesByUid":{"totalCount":1,"nodes":[{"fileId":1,"category":"OLD_VERSION","game":{"id":7286}}]}}}""";
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(files), FakeHandler.Json(lookup));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "a.xml", GameDomain = "kingdomcomedeliverance2", Offset = 2 });
+
+        Assert.Contains(result.Caveats, c => c.StartsWith("Not current: 1 of the 1 uploads shown") && c.EndsWith("so a mod's current upload may be on another page."));
+        // The same goes for the note about the order: it is about how much is shown.
+        Assert.Contains(result.Caveats, c => c.StartsWith("Not all matches are shown. They are listed newest mod first."));
+    }
+
+    [Fact]
+    public async Task A_page_past_the_last_match_says_nothing_about_an_order()
+    {
+        // Three files match, and none is at this offset. Nothing is listed, so there is no order to describe.
+        var files = """{"data":{"modFileContents":{"totalCount":3,"nodes":[]}}}""";
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(files));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "a.xml", GameDomain = "kingdomcomedeliverance2", Offset = 500 });
+
+        Assert.Equal(3, result.TotalFiles);
+        Assert.Empty(result.Caveats);
+    }
+
+    [Theory]
+    [InlineData("hidden", true)]
+    [InlineData("removed", true)]
+    [InlineData("not_published", true)]
+    [InlineData("wastebinned", true)]
+    // A status this code has never seen is not called unavailable: that would be a guess.
+    [InlineData("a_status_this_code_has_never_seen", false)]
+    [InlineData("", false)]
+    public async Task A_mod_that_is_not_published_keeps_its_status_and_is_counted(string status, bool knownUnavailable)
+    {
+        // The lookup returns hidden and removed mods too, and the file index still lists their
+        // files. Such a mod cannot be downloaded, so it must not look like an ordinary match.
+        var files = """{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"}]}}}""";
+        var lookup = """{"data":{"legacyMods":{"totalCount":1,"nodes":[""" + OneMod.Replace("\"published\"", $"\"{status}\"") + """]},"modFilesByUid":{"totalCount":1,"nodes":[{"fileId":1,"category":"MAIN","game":{"id":7286}}]}}}""";
+        Assert.Contains($"\"status\":\"{status}\"", lookup);
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(files), FakeHandler.Json(lookup));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "a.xml", GameDomain = "kingdomcomedeliverance2" });
+
+        Assert.Equal(status, Assert.Single(result.Mods).Status);
+        Assert.Equal(
+            knownUnavailable
+                ? "Not available: the status hidden, removed, not_published or wastebinned is shown for 1 of the 1 mods listed. Such a mod is not offered for download."
+                : "Unknown status: a status this tool does not know is shown for 1 of the 1 mods listed, so it is not known whether they can be downloaded.",
+            Assert.Single(result.Caveats));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("kingdomcomedeliverance2")] // the usual existence check, and where the warning matters most
@@ -161,7 +250,10 @@ public class FindFileTests
 
         var result = await Find(handler, new FindFileRequest { Pattern = "nothing.xyz", GameDomain = game });
 
-        Assert.Contains(".pak", Assert.Single(result.Caveats));
+        // Both reasons an empty result proves little: packed files, and mods missing from the index.
+        Assert.Equal(
+            "No match does not prove that no mod changes this file: files packed inside archives such as .pak are not listed, and some mods are not in the file index at all.",
+            Assert.Single(result.Caveats));
     }
 
     [Fact]
@@ -236,7 +328,7 @@ public class FindFileTests
         // File and mod IDs are numbered per game, so without --game the same numbers can
         // come back for two games. Here file 9 is current in one and old in the other.
         var files = """{"data":{"modFileContents":{"totalCount":2,"nodes":[{"gameId":7286,"modId":5,"fileId":9,"filePath":"a.xml","fileSize":"1"},{"gameId":1704,"modId":5,"fileId":9,"filePath":"a.xml","fileSize":"1"}]}}}""";
-        var lookup = """{"data":{"legacyMods":{"totalCount":2,"nodes":[{"modId":5,"name":"In KCD2","author":"A","downloads":1,"adultContent":false,"game":{"id":7286,"domainName":"kingdomcomedeliverance2"}},{"modId":5,"name":"In Skyrim","author":"B","downloads":2,"adultContent":false,"game":{"id":1704,"domainName":"skyrimspecialedition"}}]},"modFilesByUid":{"totalCount":2,"nodes":[{"fileId":9,"category":"MAIN","game":{"id":7286}},{"fileId":9,"category":"OLD_VERSION","game":{"id":1704}}]}}}""";
+        var lookup = """{"data":{"legacyMods":{"totalCount":2,"nodes":[{"modId":5,"name":"In KCD2","author":"A","downloads":1,"adultContent":false,"status":"published","game":{"id":7286,"domainName":"kingdomcomedeliverance2"}},{"modId":5,"name":"In Skyrim","author":"B","downloads":2,"adultContent":false,"status":"published","game":{"id":1704,"domainName":"skyrimspecialedition"}}]},"modFilesByUid":{"totalCount":2,"nodes":[{"fileId":9,"category":"MAIN","game":{"id":7286}},{"fileId":9,"category":"OLD_VERSION","game":{"id":1704}}]}}}""";
         var handler = new FakeHandler(FakeHandler.Json(files), FakeHandler.Json(lookup));
 
         var result = await Find(handler, new FindFileRequest { Pattern = "a.xml" });
@@ -251,7 +343,7 @@ public class FindFileTests
     [Theory]
     [InlineData("\"legacyMods\":{\"totalCount\":1,", "\"legacyMods\":{\"totalCount\":2,")]
     [InlineData("\"modFilesByUid\":{\"totalCount\":2,", "\"modFilesByUid\":{\"totalCount\":3,")]
-    public async Task A_lookup_that_returns_fewer_rows_than_it_found_is_an_error_not_hidden_mods(string found, string foundMore)
+    public async Task A_lookup_that_returns_fewer_rows_than_it_found_is_an_error_not_unknown_mods(string found, string foundMore)
     {
         Assert.Contains(found, Mods);
         var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(Files), FakeHandler.Json(Mods.Replace(found, foundMore)));
@@ -272,7 +364,7 @@ public class FindFileTests
         // Four caveats: the order first, then the old upload, the upload that was not looked
         // up, and mod 96, which the lookup left out.
         Assert.Equal(4, result.Caveats.Count);
-        Assert.Contains("order of these results means nothing", result.Caveats[0]);
+        Assert.Equal("All games were searched, so the order of these results means nothing. Give a game to get its newest mods first.", result.Caveats[0]);
         Assert.StartsWith("Not current:", result.Caveats[1]);
         Assert.StartsWith("Unknown:", result.Caveats[2]);
         Assert.Contains("mods listed could not be looked up", result.Caveats[3]);

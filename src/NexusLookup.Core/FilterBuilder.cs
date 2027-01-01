@@ -93,8 +93,7 @@ internal static class FilterBuilder
 
     public static JsonArray ModsSort(SearchRequest request)
     {
-        // Relevance only means something when there is text to be relevant to.
-        var sort = request.Sort ?? (request.Phrases.Count > 0 ? ModSort.Relevance : ModSort.Downloads);
+        var sort = request.EffectiveSort;
 
         var field = sort switch
         {

@@ -146,13 +146,16 @@ public class SearchTests
     }
 
     [Fact]
-    public async Task A_search_that_found_something_has_no_caveats()
+    public async Task A_search_that_shows_every_match_has_no_caveats()
     {
-        var handler = new FakeHandler(FakeHandler.Json(OneMod));
+        // One match, and it is shown: nothing is left to be buried by the order.
+        var handler = new FakeHandler(FakeHandler.Json(OneMod.Replace("\"totalCount\":70", "\"totalCount\":1")));
         var catalog = new NexusCatalog(handler.CreateClient());
 
         var result = await catalog.SearchAsync(
             new SearchRequest { GameDomain = "kingdomcomedeliverance2", Phrases = ["lockpicking"] }, CancellationToken.None);
+
+        Assert.Equal(1, result.TotalCount);
 
         Assert.Empty(result.Caveats);
     }
@@ -208,6 +211,66 @@ public class SearchTests
         new SearchRequest { Phrases = ["x"], MinDownloads = -1 },
         new SearchRequest { Phrases = ["x"], MinEndorsements = -1 },
     };
+
+    [Theory]
+    [InlineData("lock*pick", null)]
+    [InlineData("x", "some*")]
+    public async Task A_star_is_answered_with_advice_that_works(string phrase, string? author)
+    {
+        var catalog = new NexusCatalog(new FakeHandler().CreateClient());
+
+        var error = await Assert.ThrowsAsync<InvalidInputException>(() => catalog.SearchAsync(
+            new SearchRequest { Phrases = [phrase], Author = author }, CancellationToken.None));
+
+        // "Remove the '*'" is not always right: "kingdom*deliverance" without it matches nothing.
+        Assert.Contains("'*' is not a wildcard", error.Message);
+        Assert.EndsWith("give one part of the text, without the '*'.", error.Message);
+    }
+
+    [Theory]
+    [InlineData(null, "relevance order puts title matches first, so a well-known mod can be far down the list. Sort by downloads as well")] // phrases and no sort: relevance
+    [InlineData(ModSort.Relevance, "relevance order puts title matches first, so a well-known mod can be far down the list. Sort by downloads as well")]
+    [InlineData(ModSort.Downloads, "this order puts popular mods first, so a small or new mod can be far down the list. Look at relevance order as well")]
+    [InlineData(ModSort.Endorsements, "this order puts popular mods first, so a small or new mod can be far down the list. Look at relevance order as well")]
+    [InlineData(ModSort.Updated, "this order goes by date, not by how well a mod matches. Look at relevance and downloads order as well")]
+    [InlineData(ModSort.Created, "this order goes by date, not by how well a mod matches. Look at relevance and downloads order as well")]
+    public async Task A_phrase_search_with_more_matches_than_shown_names_the_blind_spot_of_its_order(ModSort? sort, string blindSpot)
+    {
+        // OneMod is a page of one mod out of 70 matches.
+        var catalog = new NexusCatalog(new FakeHandler(FakeHandler.Json(OneMod)).CreateClient());
+
+        var result = await catalog.SearchAsync(new SearchRequest { Phrases = ["lockpicking"], Sort = sort }, CancellationToken.None);
+
+        // The advice covers both mistakes: naming the wrong mod, and saying that none exists.
+        Assert.Equal(
+            $"More mods match than are shown, and {blindSpot} before naming a mod or concluding that none exists.",
+            Assert.Single(result.Caveats));
+    }
+
+    [Fact]
+    public async Task The_last_page_of_a_phrase_search_still_names_the_blind_spot()
+    {
+        // The 70th of 70 matches. Nothing follows, but 69 mods came before it, so the note
+        // must depend on how much is shown, not on whether more pages remain.
+        var catalog = new NexusCatalog(new FakeHandler(FakeHandler.Json(OneMod)).CreateClient());
+
+        var result = await catalog.SearchAsync(new SearchRequest { Phrases = ["lockpicking"], Offset = 69 }, CancellationToken.None);
+
+        Assert.StartsWith("More mods match than are shown", Assert.Single(result.Caveats));
+    }
+
+    [Fact]
+    public async Task A_search_without_phrases_has_no_note_about_its_order()
+    {
+        // Nothing is being matched, so no order can bury a match, even relevance asked for by name.
+        var catalog = new NexusCatalog(new FakeHandler(FakeHandler.Json(OneMod)).CreateClient());
+
+        var result = await catalog.SearchAsync(
+            new SearchRequest { GameDomain = "kingdomcomedeliverance2", Sort = ModSort.Relevance }, CancellationToken.None);
+
+        Assert.Equal(70, result.TotalCount);
+        Assert.Empty(result.Caveats);
+    }
 
     [Theory]
     [MemberData(nameof(InvalidRequests))]

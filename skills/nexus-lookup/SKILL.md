@@ -29,13 +29,13 @@ Read one mod in full: description, tags, requirements, what requires it, and its
 nexus-lookup show 157 --game kingdomcomedeliverance2
 ```
 
-Find mods whose archives contain a file, by name or by path. Useful for "which mods touch this file?". Always pass `--game`: without it the order of the results means nothing.
+Find mods whose archives contain a file, by name or by path. Useful for "which mods touch this file?". Always pass `--game`: without it the order of the results means nothing. The newest mods come first. For a file that belongs to one particular mod, such as a plugin named after it, add `--oldest-first`: that mod is usually among the oldest, and its patches and translations would otherwise fill the first pages. A base-game file has no original mod, so there the oldest mods are just old.
 
 ```
 nexus-lookup find-file rpg_param --game kingdomcomedeliverance2
 ```
 
-Each `find-file` match is labeled with its upload's category. `MAIN`, `UPDATE`, `OPTIONAL` and `MISCELLANEOUS` are current, so such a match shows that the mod ships the file. `OLD_VERSION`, `ARCHIVED` and `REMOVED` are not: a mod with no match in a current upload may no longer ship it. Judge that only when all matches are shown, since a mod's matches can continue on the next page; otherwise check the mod with `show`. No match proves little, because files packed inside a `.pak` or similar archive are not listed. Never conclude from an empty `find-file` result alone that no mod changes a file.
+Each `find-file` match is labeled with its upload's category. `MAIN`, `UPDATE`, `OPTIONAL` and `MISCELLANEOUS` are current, so such a match shows that the mod ships the file. `OLD_VERSION`, `ARCHIVED` and `REMOVED` are not: a mod with no match in a current upload may no longer ship it. Judge that only when all matches are shown, since a mod's matches can continue on another page, before or after this one; otherwise fetch the neighbouring pages with `--offset` (keeping `--oldest-first` if you used it), or say that it is unknown. `show` cannot settle it: it lists a mod's uploads, not the files inside them. A mod marked `[HIDDEN]`, `[REMOVED]`, `[NOT_PUBLISHED]` or `[WASTEBINNED]` cannot be downloaded, so do not offer it as an existing mod. Any other mark is a status the tool does not know: say that its availability is unknown. No match proves little, because files packed inside a `.pak` or similar archive are not listed and some mods are missing from the file index altogether. Never conclude from an empty `find-file` result alone that no mod changes a file.
 
 Add `--json` to any command for structured output, and `--help` to see every option.
 
@@ -44,6 +44,7 @@ Add `--json` to any command for structured output, and `--help` to see every opt
 - The first line always states the total number of matches. `0 matches.` with exit code 0 means the search ran and found nothing; it is not a failure. Read any `Note:` lines under the total (`caveats` in JSON) before drawing conclusions: they say what the result does not prove.
 - A nonzero exit code is an error, explained on stderr: 2 invalid input, 3 game or mod not found, 4 rate limited, 130 cancelled, 1 any other failure. On exit code 4, tell the user how long the API asked to wait. Do not retry in a loop.
 - A search hit is a candidate, not a confirmation. The words of a phrase can be anywhere in a long description, so read the summary, and run `show` before telling the user that a mod does a specific thing.
+- When a search matches more than one page, look at it in a second order before naming a mod or concluding that none exists. Relevance order (the default with phrases) puts title matches first and can leave a well-known mod far down the list; `--sort downloads` puts popular mods first and can leave a small or new mod far down.
 - Do not put `*` in a phrase, file pattern, game name, author, category or tag. Partial matching is built in, and a `*` there is rejected with exit code 2.
 - Results are capped at 80 per call. Use `--offset` for the next page only when the user needs more. Never page through a whole game or the whole catalog.
 - An empty value such as `--phrase ""` is rejected with exit code 2 rather than ignored, so a search never silently becomes "list everything".
@@ -56,6 +57,7 @@ One empty search is not enough. Authors name things unpredictably.
 - Try several short synonyms, as separate `--phrase` values: "lockpicking", "lock pick", "lockpick", "pick locks".
 - Prefer one or two words per phrase. Every extra word in a phrase must also match, so long phrases miss mods.
 - Keep the default `--match both`, which also searches descriptions.
+- Many matches with none that fits is not a "no" either. Run the search in both orders (the default relevance and `--sort downloads`), and narrow the phrases until you can read every match.
 - Drop filters such as `--min-downloads` and `--category`, which can hide a small or miscategorized mod.
 - Check the `--game` domain with `nexus-lookup games`.
 - If you know a file such a mod would have to change, try `find-file`. A hit there is evidence that a mod exists; a miss is not evidence that none does.

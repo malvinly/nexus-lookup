@@ -84,6 +84,23 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         {
             caveats.Add("No match is not proof that no such mod exists: it only means nothing matched this exact search. Try shorter phrases and synonyms, search both titles and descriptions, use fewer filters, and check the spelling of any author, category or tag.");
         }
+        else if (search.Phrases.Count > 0 && mods.Count > 0 && mods.Count < data.Mods.TotalCount)
+        {
+            // Every order hides something when only part of the matches is shown, and the
+            // reader is about to name a mod or say that none exists. Only with phrases: without
+            // them nothing is being matched, so no order can bury a match. A page past the last
+            // match shows nothing, so there is nothing to over-read there either.
+            // Measured live for relevance: with phrases that matched only descriptions, six of
+            // the eleven most-downloaded Fallout 4 mods tested were outside the first 80. That
+            // sample cannot show what downloads order hides, since it favours those very mods.
+            var blindSpot = search.EffectiveSort switch
+            {
+                ModSort.Relevance => "relevance order puts title matches first, so a well-known mod can be far down the list. Sort by downloads as well",
+                ModSort.Downloads or ModSort.Endorsements => "this order puts popular mods first, so a small or new mod can be far down the list. Look at relevance order as well",
+                _ => "this order goes by date, not by how well a mod matches. Look at relevance and downloads order as well",
+            };
+            caveats.Add($"More mods match than are shown, and {blindSpot} before naming a mod or concluding that none exists.");
+        }
 
         return new SearchResult(data.Mods.TotalCount, search.Offset, mods, caveats);
     }
@@ -245,11 +262,14 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         {
             ["filter"] = FilterBuilder.FileContentsFilter(find.Pattern, game?.Id),
             // The API cannot sort files by relevance, only by these IDs. Highest mod ID first means
-            // newest mod first within one game. Mod IDs are numbered per game, so across games the
+            // newest mod first within one game, and lowest first means oldest first, which the
+            // caller can ask for. Mod IDs are numbered per game, so across games the
             // order says nothing useful. The other two keys keep a mod's archives together and in a
-            // fixed order. Paths inside one archive still tie, so their order between pages is the API's.
+            // fixed order. The file ID stays highest first in both orders on purpose: a mod's newest
+            // upload, usually its current one, then comes before its old ones and is less likely to
+            // fall on a later page. Paths inside one archive still tie, so their order between pages is the API's.
             ["sort"] = new JsonArray(
-                new JsonObject { ["modId"] = new JsonObject { ["direction"] = "DESC" } },
+                new JsonObject { ["modId"] = new JsonObject { ["direction"] = find.OldestFirst ? "ASC" : "DESC" } },
                 new JsonObject { ["gameId"] = new JsonObject { ["direction"] = "ASC" } },
                 new JsonObject { ["fileId"] = new JsonObject { ["direction"] = "DESC" } }),
             ["count"] = find.Limit,
@@ -260,8 +280,9 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             .ModFileContents;
 
         // The file search returns IDs only. One more call fetches the mods involved (their names,
-        // the adult flag and, when no game was given, the domain needed to build a link) and the
-        // category of each upload, which says whether a match is in a current file or an old one.
+        // the adult flag, the status that says whether a mod is published and, when no game was
+        // given, the domain needed to build a link) and the category of each upload, which says
+        // whether a match is in a current file or an old one.
         // If that call fails the whole command fails. A result without those would be easy to misread.
         // Several paths can be inside one upload, so uploads are counted once each.
         var groups = files.Nodes.GroupBy(f => (f.GameId, f.ModId)).ToList();
@@ -283,6 +304,9 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
                     Author: NullIfEmpty(TextCleaner.Label(mod?.Author)),
                     Downloads: mod?.Downloads,
                     AdultContent: mod?.AdultContent,
+                    // The schema declares status as free text, not an enum like the upload
+                    // category, so it is cleaned like any other short text. "show" does the same.
+                    Status: mod is null ? null : TextCleaner.Label(mod.Status),
                     Url: domain is null ? null : ModUrl(domain, modId),
                     Files: group
                         .Select(f => new FileMatch(
@@ -297,13 +321,32 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         var caveats = new List<string>();
         if (files.TotalCount == 0)
         {
-            caveats.Add("No match does not prove that no mod changes this file: files packed inside archives such as .pak are not listed.");
+            // The second reason was seen live: some recently uploaded mods had no rows in the
+            // file index at all, while other mods of the same age did. The cause is not known.
+            caveats.Add("No match does not prove that no mod changes this file: files packed inside archives such as .pak are not listed, and some mods are not in the file index at all.");
         }
         else
         {
             if (game is null)
             {
-                caveats.Add("All games were searched, so the order of these results means nothing. Give a game to get its newest mods first.");
+                caveats.Add($"All games were searched, so the order of these results means nothing. Give a game to get its {(find.OldestFirst ? "oldest" : "newest")} mods first.");
+            }
+
+            // The order decides which mods a partial result holds, and the same offset means
+            // other files in the other order. So a partial result says which order it is in.
+            // A page past the last match lists nothing, so it has no order to describe.
+            var isPartial = files.Nodes.Count > 0 && files.Nodes.Count < files.TotalCount;
+            if (isPartial && find.OldestFirst)
+            {
+                // Said with or without a game: a paging hint followed without the order would
+                // jump to the other end of the list.
+                caveats.Add("Not all matches are shown, and they are in oldest-first order: keep that order when paging, because the same offset means other files in the default order.");
+            }
+            else if (isPartial && game is not null)
+            {
+                // "Usually among the oldest" is only claimed for a file that belongs to one mod.
+                // A base-game file has no original mod, and the oldest mods may be abandoned ones.
+                caveats.Add("Not all matches are shown. They are listed newest mod first. If the file belongs to one particular mod, such as a plugin named after it, that mod is usually among the oldest: list the oldest first to reach it.");
             }
 
             // Checked against the live API: the file index also covers uploads a mod has since
@@ -330,12 +373,29 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             }
         }
 
-        // The lookup leaves out mods it cannot return, which is normal for hidden or removed
-        // mods. Those are still listed, by ID, so say what is unknown about them.
+        // Checked live: the lookup also returns mods that are hidden, removed or were never
+        // published, and the file index still lists their files. Such a mod cannot be opened
+        // or found by search, so it must not pass for one a user can get.
+        var unavailable = matches.Count(m => m.Status is not null && ModStatus.IsUnavailable(m.Status));
+        if (unavailable > 0)
+        {
+            caveats.Add($"Not available: the status hidden, removed, not_published or wastebinned is shown for {unavailable} of the {groups.Count} mods listed. Such a mod is not offered for download.");
+        }
+
+        // A status this code has never seen is not called unavailable. As with an unfamiliar
+        // upload category, that would be a guess, and a wrong one would hide a mod that exists.
+        var unknownStatus = matches.Count(m => m.Status is not (null or ModStatus.Published) && !ModStatus.IsUnavailable(m.Status));
+        if (unknownStatus > 0)
+        {
+            caveats.Add($"Unknown status: a status this tool does not know is shown for {unknownStatus} of the {groups.Count} mods listed, so it is not known whether they can be downloaded.");
+        }
+
+        // The lookup leaves out IDs it has no mod for. Those are still listed, by ID, so say
+        // what is unknown about them.
         var notLookedUp = groups.Count(group => !mods.ContainsKey(group.Key));
         if (notLookedUp > 0)
         {
-            caveats.Add($"{notLookedUp} of the {groups.Count} mods listed could not be looked up (hidden or removed mods cannot be), so their names and adult status are unknown.");
+            caveats.Add($"{notLookedUp} of the {groups.Count} mods listed could not be looked up (the API returned nothing for them), so their names, status and adult flag are unknown.");
         }
 
         return new FindFileResult(files.TotalCount, find.Offset, files.Nodes.Count, matches, caveats);
@@ -356,8 +416,8 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
 
     /// <summary>
     /// The second half of find-file, in one request: the mods for a set of (game ID, mod ID)
-    /// pairs (name, author, downloads, adult flag and game domain) and the category of each
-    /// upload. Mods and uploads the API does not return are left out of the dictionaries.
+    /// pairs (name, author, downloads, adult flag, status and game domain) and the category of
+    /// each upload. Mods and uploads the API does not return are left out of the dictionaries.
     /// </summary>
     private async Task<(Dictionary<(int GameId, int ModId), LegacyMod> Mods, Dictionary<(int GameId, int FileId), string> Categories)> LookUpAsync(
         IReadOnlyList<(int GameId, int ModId)> modIds,
@@ -373,7 +433,7 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             query($ids: [CompositeIdInput!]!, $modCount: Int, $uids: [ID!]!, $fileCount: Int) {
               legacyMods(ids: $ids, count: $modCount) {
                 totalCount
-                nodes { modId name author downloads adultContent game { id domainName } }
+                nodes { modId name author downloads adultContent status game { id domainName } }
               }
               modFilesByUid(uids: $uids, count: $fileCount) {
                 totalCount
@@ -413,8 +473,9 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             throw new ApiException($"Looking up the matching mods and uploads failed: {ex.Message}", innerException: ex);
         }
 
-        // "totalCount" is how many of the IDs the API found. Fewer rows than that means it cut
-        // the page short, and the missing ones must not pass for hidden mods.
+        // "totalCount" is how many of the IDs the API found. Checked live for both lists: 61
+        // mod IDs, 15 of them unknown, gave a total of 46 and 46 rows. Fewer rows than the
+        // total means it cut the page short, and the missing ones must not pass for unknown mods.
         if (data.LegacyMods.Nodes.Count < data.LegacyMods.TotalCount
             || data.ModFilesByUid.Nodes.Count < data.ModFilesByUid.TotalCount)
         {
@@ -438,7 +499,12 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         return (mods, categories);
     }
 
-    /// <summary>True for the categories Nexus gives an upload that the author has replaced or withdrawn.</summary>
+    /// <summary>
+    /// True for the categories Nexus gives an upload that the author has replaced or withdrawn.
+    /// The category names are also written out in the find-file caveat above, the FileMatch
+    /// documentation, the find-file help text, the README and the skill: change them together.
+    /// "show" only uses this to sort, so there an unfamiliar category sorts with the current files.
+    /// </summary>
     private static bool IsOldUpload(string category) => category is "OLD_VERSION" or "ARCHIVED" or "REMOVED";
 
     /// <summary>
