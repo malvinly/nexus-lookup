@@ -60,8 +60,10 @@ public sealed record FindFileResult(
     int TotalFiles, int Offset, int FilesReturned, IReadOnlyList<ModFileMatches> Mods, IReadOnlyList<string> Caveats);
 
 /// <summary>
-/// One mod and its matching files. The name and the fields after it are null when the
-/// mod could not be looked up, which happens for hidden or removed mods.
+/// One mod and its matching files. When the mod could not be looked up, which happens for
+/// hidden or removed mods, Name, Author, Downloads and AdultContent are null. Test Name to
+/// tell: Author and AdultContent can also be null for a mod that was found. GameDomain and
+/// Url are null only when the mod was not looked up and no game was given.
 /// </summary>
 public sealed record ModFileMatches(
     int GameId,

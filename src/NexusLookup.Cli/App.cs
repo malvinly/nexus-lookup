@@ -20,6 +20,7 @@ internal static class App
             Results are printed to stdout and errors to stderr. The exit code is 0 on success,
             including when nothing matched, and nonzero on errors:
               1  API or network error    2  invalid input    3  game or mod not found    4  rate limited
+              130  cancelled
 
             Examples:
               nexus-lookup games "kingdom come"
@@ -35,7 +36,10 @@ internal static class App
         };
         root.Add(Runner.Json);
 
-        var parse = root.Parse(args);
+        // By default the library reads a value that starts with '@' as the name of a file
+        // holding more arguments. That would make an author or file name such as "@ace"
+        // impossible to search for, so it is turned off.
+        var parse = root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });
 
         // By default System.CommandLine answers a bad command line by printing the whole help
         // text to stdout and exiting with 1. Here stdout is for results only and 1 means an API

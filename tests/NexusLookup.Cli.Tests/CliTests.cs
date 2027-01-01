@@ -193,6 +193,8 @@ public class CliTests
     [InlineData("search", "--phrase", "x", "--match", "nonsense")]
     [InlineData("search", "--phrase", "x", "--sort", "downloads,endorsements")] // would otherwise mean "updated"
     [InlineData("search", "--phrase", "x", "--sort", "3")]
+    [InlineData("search", "--phrase", "x", "--author", "some*")] // the API would search for the '*' as text
+    [InlineData("games", "skyrim*")]
     [InlineData("show", "157")] // --game is required
     [InlineData("show", "abc", "--game", "skyrim")]
     [InlineData("find-file", "ab")]
@@ -271,11 +273,55 @@ public class CliTests
         var lines = run.Out.Split('\n', StringSplitOptions.TrimEntries);
         Assert.Equal("500 matching files, showing 1-1. Use --offset 1 for more.", lines[0]);
         Assert.StartsWith("Note: All games were searched, so the order of these results means nothing.", lines[1]);
-        Assert.StartsWith("Note: 1 of the 1 mods listed could not be looked up", lines[2]);
-        Assert.Equal("The files shown are in 1 mod(s).", lines[3]);
+        Assert.StartsWith("Note: A match can come from an old or archived upload", lines[2]);
+        Assert.StartsWith("Note: 1 of the 1 mods listed could not be looked up", lines[3]);
+        Assert.Equal("The files shown are in 1 mod(s).", lines[4]);
         Assert.Contains("[188] (name unavailable; the mod may be hidden or removed)", run.Out);
         Assert.Contains("game ID 7286", run.Out);
         Assert.Contains("- A/rpg_param.xml  (file 13327, 2 KB)", run.Out);
+    }
+
+    [Fact]
+    public async Task Find_file_prints_a_named_mod_and_sends_its_paging_options()
+    {
+        const string files = """{"data":{"modFileContents":{"totalCount":2,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"},{"gameId":7286,"modId":189,"fileId":2,"filePath":"a.xml","fileSize":"1"}]}}}""";
+        const string mods = """{"data":{"legacyMods":{"totalCount":2,"nodes":[{"modId":188,"name":"Weightless Items","author":"Someone","downloads":1234,"adultContent":true,"game":{"id":7286,"domainName":"kingdomcomedeliverance2"}},{"modId":189,"name":"No Author","author":null,"downloads":5,"adultContent":false,"game":{"id":7286,"domainName":"kingdomcomedeliverance2"}}]}}}""";
+        var handler = new FakeHandler(FakeHandler.Json(files), FakeHandler.Json(mods));
+
+        var run = await Run(handler, "find-file", "a.xml", "--limit", "7", "--offset", "14");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Contains("[188] Weightless Items  (by Someone, 1,234 downloads)  [ADULT]", run.Out);
+        Assert.Contains("[189] No Author  (5 downloads)", run.Out); // no stray comma when the author is unknown
+        Assert.Contains("https://www.nexusmods.com/kingdomcomedeliverance2/mods/188", run.Out);
+        Assert.Equal(7, Variables(handler).GetProperty("count").GetInt32());
+        Assert.Equal(14, Variables(handler).GetProperty("offset").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_value_starting_with_an_at_sign_is_searched_for_not_read_as_a_file()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Mods(0)));
+
+        var run = await Run(handler, "search", "--author", "@ace");
+
+        Assert.Equal(0, run.ExitCode);
+        var authors = Variables(handler).GetProperty("filter").GetProperty("filter")[0];
+        Assert.Equal("@ace", authors.GetProperty("author")[0].GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public async Task No_games_found_prints_its_note_and_the_limit_reaches_the_request()
+    {
+        var handler = new FakeHandler(FakeHandler.Json("""{"data":{"games":{"totalCount":0,"nodes":[]}}}"""));
+
+        var run = await Run(handler, "games", "kingdom cmoe", "--limit", "3");
+
+        Assert.Equal(0, run.ExitCode);
+        var lines = run.Out.Trim().Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Equal("0 games.", lines[0]);
+        Assert.StartsWith("Note: No match does not mean Nexus Mods lacks the game", lines[1]);
+        Assert.Equal(3, Variables(handler).GetProperty("count").GetInt32());
     }
 
     [Fact]

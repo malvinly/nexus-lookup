@@ -112,11 +112,22 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
 
         var data = await graphQl.QueryAsync<GamesData>(query, variables, cancellationToken);
 
+        // This is usually the first command run. A bare "0 games" invites the conclusion that
+        // Nexus Mods does not host the game, when the name was only typed differently. The
+        // sentence does not say how names are matched: the API also finds some abbreviations
+        // ("KCD2" works), and which ones is not documented.
+        var caveats = new List<string>();
+        if (data.Games.TotalCount == 0)
+        {
+            caveats.Add("No match does not mean Nexus Mods lacks the game. Try one distinctive word of its official name.");
+        }
+
         return new GamesResult(
             data.Games.TotalCount,
             data.Games.Nodes
                 .Select(g => new GameInfo(g.Id, TextCleaner.Label(g.Name), g.DomainName, g.ModCount))
-                .ToList());
+                .ToList(),
+            caveats);
     }
 
     /// <summary>Gets one mod's details: description, tags, requirements and files.</summary>
@@ -279,9 +290,17 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         {
             caveats.Add("No match does not prove that no mod changes this file: files packed inside archives such as .pak are not listed.");
         }
-        else if (game is null)
+        else
         {
-            caveats.Add("All games were searched, so the order of these results means nothing. Give a game to get its newest mods first.");
+            if (game is null)
+            {
+                caveats.Add("All games were searched, so the order of these results means nothing. Give a game to get its newest mods first.");
+            }
+
+            // Checked against the live API: the file index also covers uploads a mod has since
+            // replaced (for one mod, 20 of its 27 indexed uploads were old or archived), and a
+            // match does not say which kind it is.
+            caveats.Add("A match can come from an old or archived upload, so it does not prove the mod's current files still contain it. The mod's own file list shows which uploads are current.");
         }
 
         // The lookup leaves out mods it cannot return, which is normal for hidden or removed
@@ -334,6 +353,9 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             ["ids"] = new JsonArray(ids
                 .Select(id => (JsonNode)new JsonObject { ["gameId"] = id.GameId, ["modId"] = id.ModId })
                 .ToArray()),
+            // Without an explicit count the API returns only its default page. Every ID must
+            // come back in this one call: a mod cut off by paging would be reported as hidden.
+            // The caller's limit of 80 files keeps the list within the API's cap of 80.
             ["count"] = ids.Count,
         };
 
@@ -365,10 +387,13 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
     {
         // The API leaves "url" empty for mods hosted on Nexus, so build it from the IDs.
         // That only works for mods of the same game, because only this game's domain is known here.
+        // A requirement from outside Nexus has no mod page (its mod ID is 0), so it never gets one.
         var url = NullIfEmpty(TextCleaner.Label(requirement.Url));
         if (url is null
+            && !requirement.ExternalRequirement
             && requirement.GameId == game.Id.ToString(CultureInfo.InvariantCulture)
-            && int.TryParse(requirement.ModId, NumberStyles.None, CultureInfo.InvariantCulture, out var modId))
+            && int.TryParse(requirement.ModId, NumberStyles.None, CultureInfo.InvariantCulture, out var modId)
+            && modId > 0)
         {
             url = ModUrl(game.DomainName, modId);
         }

@@ -30,14 +30,30 @@ public class GamesTests
         var variables = JsonDocument.Parse(Assert.Single(handler.Requests).Body).RootElement.GetProperty("variables");
         Assert.Equal("kingdom come", variables.GetProperty("filter").GetProperty("name")[0].GetProperty("value").GetString());
         Assert.Equal(10, variables.GetProperty("count").GetInt32());
+        Assert.Equal("DESC", variables.GetProperty("sort")[0].GetProperty("downloads").GetProperty("direction").GetString());
+        Assert.Empty(result.Caveats);
         Assert.Contains(
             "games(filter: $filter, sort: $sort, count: $count)",
             JsonDocument.Parse(handler.Requests[0].Body).RootElement.GetProperty("query").GetString());
     }
 
+    [Fact]
+    public async Task No_games_found_warns_against_concluding_the_game_is_not_hosted()
+    {
+        var handler = new FakeHandler(FakeHandler.Json("""{"data":{"games":{"totalCount":0,"nodes":[]}}}"""));
+        var catalog = new NexusCatalog(handler.CreateClient());
+
+        var result = await catalog.FindGamesAsync(new GamesRequest { Name = "kingdom cmoe" }, CancellationToken.None);
+
+        Assert.Equal(
+            "No match does not mean Nexus Mods lacks the game. Try one distinctive word of its official name.",
+            Assert.Single(result.Caveats));
+    }
+
     [Theory]
     [InlineData("", 10)]
     [InlineData("a", 10)]
+    [InlineData("skyrim*", 10)]
     [InlineData("skyrim", 0)]
     [InlineData("skyrim", 81)]
     public async Task Invalid_input_is_rejected_before_anything_is_sent(string name, int limit)

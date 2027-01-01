@@ -5,8 +5,8 @@ using NexusLookup.Core;
 namespace NexusLookup.Cli;
 
 /// <summary>
-/// Turns Core's typed results into the compact text printed by default. Every result
-/// starts with a line stating the total, so "nothing matched" is never ambiguous.
+/// Turns Core's typed results into the compact text printed by default. Every list
+/// result starts with a line stating the total, so "nothing matched" is never ambiguous.
 /// </summary>
 internal static class TextOutput
 {
@@ -114,7 +114,7 @@ internal static class TextOutput
         {
             var details = mod.Name is null
                 ? "(name unavailable; the mod may be hidden or removed)"
-                : $"{mod.Name}  ({By(mod.Author).TrimStart(',', ' ')}, {Number(mod.Downloads ?? 0)} downloads){Adult(mod.AdultContent ?? false)}";
+                : $"{mod.Name}  ({(string.IsNullOrWhiteSpace(mod.Author) ? "" : $"by {mod.Author}, ")}{Number(mod.Downloads ?? 0)} downloads){Adult(mod.AdultContent ?? false)}";
 
             text.AppendLine();
             text.AppendLine($"[{mod.ModId}] {details}");
@@ -132,6 +132,7 @@ internal static class TextOutput
     {
         var text = new StringBuilder();
         text.AppendLine(Showing(result.TotalCount, "game", "games", 0, result.Games.Count, maxOffset: null));
+        AppendCaveats(text, result.Caveats);
 
         foreach (var game in result.Games)
         {
@@ -188,7 +189,8 @@ internal static class TextOutput
         foreach (var requirement in requirements)
         {
             var external = requirement.External ? " (not on Nexus)" : "";
-            text.AppendLine($"  - {requirement.Name}{external}  {requirement.Url ?? "(mod for another game, no link)"}");
+            var link = requirement.Url ?? (requirement.External ? "(no link given)" : "(mod for another game, no link)");
+            text.AppendLine($"  - {requirement.Name}{external}  {link}");
             if (requirement.Notes is not null)
             {
                 text.AppendLine($"      {requirement.Notes}");

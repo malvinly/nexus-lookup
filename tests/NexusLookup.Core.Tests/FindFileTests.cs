@@ -47,9 +47,11 @@ public class FindFileTests
         Assert.Equal(203, result.TotalFiles);
         Assert.Equal(3, result.FilesReturned);
         Assert.Equal(2, result.Mods.Count);
-        // A game was given and something matched, so the only caveat is about the mod
-        // that the lookup left out.
-        Assert.StartsWith("1 of the 2 mods listed could not be looked up", Assert.Single(result.Caveats));
+        // A game was given and something matched, so the caveats are the one every match
+        // gets and the one about the mod that the lookup left out.
+        Assert.Equal(2, result.Caveats.Count);
+        Assert.StartsWith("A match can come from an old or archived upload", result.Caveats[0]);
+        Assert.StartsWith("1 of the 2 mods listed could not be looked up", result.Caveats[1]);
 
         var named = result.Mods[0];
         Assert.Equal(188, named.ModId);
@@ -149,14 +151,14 @@ public class FindFileTests
     }
 
     [Fact]
-    public async Task A_fully_looked_up_result_for_one_game_has_no_caveats()
+    public async Task A_fully_looked_up_result_for_one_game_only_warns_about_old_uploads()
     {
         var oneFile = """{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"}]}}}""";
         var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(oneFile), FakeHandler.Json(Mods));
 
         var result = await Find(handler, new FindFileRequest { Pattern = "a.xml", GameDomain = "kingdomcomedeliverance2" });
 
-        Assert.Empty(result.Caveats);
+        Assert.Contains("does not prove the mod's current files still contain it", Assert.Single(result.Caveats));
     }
 
     [Fact]
@@ -166,10 +168,11 @@ public class FindFileTests
 
         var result = await Find(handler, new FindFileRequest { Pattern = "rpg_param" });
 
-        // Two caveats: the order, and mod 96, which the lookup left out.
-        Assert.Equal(2, result.Caveats.Count);
+        // Three caveats: the order, old uploads, and mod 96, which the lookup left out.
+        Assert.Equal(3, result.Caveats.Count);
         Assert.Contains("order of these results means nothing", result.Caveats[0]);
-        Assert.Contains("could not be looked up", result.Caveats[1]);
+        Assert.Contains("old or archived upload", result.Caveats[1]);
+        Assert.Contains("could not be looked up", result.Caveats[2]);
     }
 
     [Fact]

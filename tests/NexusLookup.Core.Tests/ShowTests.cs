@@ -118,6 +118,20 @@ public class ShowTests
     }
 
     [Fact]
+    public async Task A_requirement_from_outside_nexus_never_gets_a_made_up_nexus_link()
+    {
+        // The external requirement carries this game's ID and mod ID 0. Without its own URL
+        // it must have no link at all, not a link to "mods/0".
+        var handler = new FakeHandler(
+            FakeHandler.Json(Game),
+            FakeHandler.Json(Mod.Replace("https://example.com/tool", "")));
+
+        var mod = await Show(handler);
+
+        Assert.Equal(new ModRequirement("Some Tool", null, null, true), mod.Requirements[2]);
+    }
+
+    [Fact]
     public async Task Requirements_get_urls_where_they_can_be_built()
     {
         var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(Mod));

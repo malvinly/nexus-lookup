@@ -35,7 +35,7 @@ Find mods whose archives contain a file, by name or by path. Useful for "which m
 nexus-lookup find-file rpg_param --game kingdomcomedeliverance2
 ```
 
-A `find-file` match proves that a mod ships that file. No match proves little, because files packed inside a `.pak` or similar archive are not listed. Never conclude from an empty `find-file` result alone that no mod changes a file.
+A `find-file` match shows that some upload of the mod contains that file. It may be an old or archived upload, so run `show` on the mod before saying it ships the file today. No match proves little, because files packed inside a `.pak` or similar archive are not listed. Never conclude from an empty `find-file` result alone that no mod changes a file.
 
 Add `--json` to any command for structured output, and `--help` to see every option.
 
@@ -43,6 +43,8 @@ Add `--json` to any command for structured output, and `--help` to see every opt
 
 - The first line always states the total number of matches. `0 matches.` with exit code 0 means the search ran and found nothing; it is not a failure. Read any `Note:` lines under the total (`caveats` in JSON) before drawing conclusions: they say what the result does not prove.
 - A nonzero exit code is an error, explained on stderr: 2 invalid input, 3 game or mod not found, 4 rate limited, 1 anything else. On exit code 4, tell the user how long the API asked to wait. Do not retry in a loop.
+- A search hit is a candidate, not a confirmation. The words of a phrase can be anywhere in a long description, so read the summary, and run `show` before telling the user that a mod does a specific thing.
+- Do not put `*` in any value. Partial matching is built in, and a `*` is rejected with exit code 2.
 - Results are capped at 80 per call. Use `--offset` for the next page only when the user needs more. Never page through a whole game or the whole catalog.
 - An empty value such as `--phrase ""` is rejected with exit code 2 rather than ignored, so a search never silently becomes "list everything".
 - Adult mods are included and marked `[ADULT]`. Add `--exclude-adult` to leave them out.

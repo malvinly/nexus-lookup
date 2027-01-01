@@ -3,7 +3,11 @@ namespace NexusLookup.Core;
 /// <summary>Small helpers shared by the request types' validation.</summary>
 internal static class Input
 {
-    /// <summary>Trims text, and treats empty or whitespace-only text as "not given".</summary>
+    /// <summary>
+    /// For required text only: trims it and returns null when it is empty or blank, so the
+    /// caller can reject it with its own message. Optional values go through
+    /// <see cref="Optional"/> instead, which refuses a blank value.
+    /// </summary>
     public static string? Clean(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
@@ -29,6 +33,18 @@ internal static class Input
 
     /// <summary>Game domains are lowercase on Nexus ("kingdomcomedeliverance2").</summary>
     public static string? GameDomain(string? value) => Optional(value, "game")?.ToLowerInvariant();
+
+    /// <summary>
+    /// The API adds wildcards to these values itself and would search for a typed '*' as
+    /// literal text, which finds nothing. Checked live: games "skyrim*" gave 0, "skyrim" gave 4.
+    /// </summary>
+    public static void NoWildcard(string? value, string name)
+    {
+        if (value is not null && value.Contains('*'))
+        {
+            throw new InvalidInputException($"Remove '*' from {name}. Partial matching is already built in.");
+        }
+    }
 
     public static void Range(int value, int min, int max, string name)
     {

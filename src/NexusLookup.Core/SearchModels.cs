@@ -103,6 +103,10 @@ public sealed record SearchRequest
             Tag = Input.Optional(Tag, "tag"),
         };
 
+        Input.NoWildcard(cleaned.Author, "author");
+        Input.NoWildcard(cleaned.Category, "category");
+        Input.NoWildcard(cleaned.Tag, "tag");
+
         // An enum can hold numbers that are not one of its names (a host can be handed "7" or
         // "title,description"). Such a value would build a filter with no phrases in it.
         if (!Enum.IsDefined(Match))

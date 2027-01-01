@@ -127,9 +127,11 @@ public class SearchTests
 
         var result = await catalog.SearchAsync(request, CancellationToken.None);
 
-        var caveat = Assert.Single(result.Caveats);
-        Assert.Contains("nothing matched this exact search", caveat);
-        Assert.DoesNotContain("contains", caveat); // it must not say which fields were looked at
+        // The whole sentence, so that any rewording is a deliberate edit. It must not say
+        // which fields were looked at or which filter ruled a mod out.
+        Assert.Equal(
+            "No match is not proof that no such mod exists: it only means nothing matched this exact search. Try shorter phrases and synonyms, search both titles and descriptions, use fewer filters, and check the spelling of any author, category or tag.",
+            Assert.Single(result.Caveats));
     }
 
     [Fact]
@@ -194,6 +196,10 @@ public class SearchTests
         new SearchRequest { Phrases = ["x"], Match = (MatchField)3 },
         new SearchRequest { Phrases = ["x"], Sort = (ModSort)99 },
         new SearchRequest { Phrases = ["lock*"] },
+        // The API would search for the '*' as text and find nothing.
+        new SearchRequest { Phrases = ["x"], Author = "some*" },
+        new SearchRequest { Phrases = ["x"], Category = "game*" },
+        new SearchRequest { Phrases = ["x"], Tag = "*lore" },
         new SearchRequest { Phrases = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"] },
         new SearchRequest { Phrases = ["x"], Limit = 0 },
         new SearchRequest { Phrases = ["x"], Limit = SearchRequest.MaxLimit + 1 },

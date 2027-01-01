@@ -21,13 +21,15 @@ public sealed record GamesRequest
             throw new InvalidInputException($"The game name must be at least {MinNameLength} characters long.");
         }
 
+        Input.NoWildcard(name, "the game name");
         Input.Range(Limit, 1, MaxLimit, "limit");
 
         return this with { Name = name };
     }
 }
 
-public sealed record GamesResult(int TotalCount, IReadOnlyList<GameInfo> Games);
+/// <param name="Caveats">Plain sentences a reader needs in order not to over-read this result.</param>
+public sealed record GamesResult(int TotalCount, IReadOnlyList<GameInfo> Games, IReadOnlyList<string> Caveats);
 
 /// <param name="DomainName">The name used in URLs and by the other commands' game option.</param>
 public sealed record GameInfo(int Id, string Name, string DomainName, int? ModCount);

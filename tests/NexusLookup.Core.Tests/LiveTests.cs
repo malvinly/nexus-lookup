@@ -26,7 +26,8 @@ public class LiveTests
 
     private static NexusCatalog CreateCatalog() =>
         new(new NexusGraphQlClient(
-            new HttpClient { Timeout = TimeSpan.FromSeconds(30) },
+            // Redirects off, as NexusGraphQlClient asks of every host.
+            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) },
             new NexusClientOptions { ApplicationVersion = "0.0.0-tests" }));
 
     [LiveFact]
