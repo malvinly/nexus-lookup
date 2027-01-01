@@ -7,8 +7,28 @@ internal static class Input
     public static string? Clean(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+    /// <summary>
+    /// For optional text: null means "not given" and anything else is trimmed. A value that
+    /// is given but blank is an error. Treating it as "not given" would quietly widen the
+    /// search, for example when a script passes an empty variable.
+    /// </summary>
+    public static string? Optional(string? value, string name)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new InvalidInputException($"{name} was given but is empty. Leave it out or give it a value.");
+        }
+
+        return value.Trim();
+    }
+
     /// <summary>Game domains are lowercase on Nexus ("kingdomcomedeliverance2").</summary>
-    public static string? GameDomain(string? value) => Clean(value)?.ToLowerInvariant();
+    public static string? GameDomain(string? value) => Optional(value, "game")?.ToLowerInvariant();
 
     public static void Range(int value, int min, int max, string name)
     {

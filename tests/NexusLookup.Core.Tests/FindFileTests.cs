@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 
 namespace NexusLookup.Core.Tests;
@@ -15,13 +16,15 @@ public class FindFileTests
           {"gameId":7286,"modId":96,"fileId":1447,"filePath":"B/Data/rpg_param__b.xml","fileSize":"506"}]}}}
         """;
 
+    private const string OneMod =
+        """
+        {"modId":188,"name":"Weightless Items","author":"Someone","downloads":1234,"adultContent":false,
+         "game":{"id":7286,"domainName":"kingdomcomedeliverance2"}}
+        """;
+
     // Mod 96 is deliberately missing, as happens for hidden mods.
     private const string Mods =
-        """
-        {"data":{"legacyMods":{"totalCount":1,"nodes":[
-          {"modId":188,"name":"Weightless Items","author":"Someone","downloads":1234,"adultContent":false,
-           "game":{"id":7286,"domainName":"kingdomcomedeliverance2"}}]}}}
-        """;
+        """{"data":{"legacyMods":{"totalCount":1,"nodes":[""" + OneMod + """]}}}""";
 
     private const string NoFiles = """{"data":{"modFileContents":{"totalCount":0,"nodes":[]}}}""";
 
@@ -30,6 +33,9 @@ public class FindFileTests
 
     private static JsonElement Variables(FakeHandler handler, int request) =>
         JsonDocument.Parse(handler.Requests[request].Body).RootElement.GetProperty("variables");
+
+    private static string Query(FakeHandler handler, int request) =>
+        JsonDocument.Parse(handler.Requests[request].Body).RootElement.GetProperty("query").GetString()!;
 
     [Fact]
     public async Task Groups_matching_files_by_mod_and_adds_mod_names()
@@ -41,6 +47,7 @@ public class FindFileTests
         Assert.Equal(203, result.TotalFiles);
         Assert.Equal(3, result.FilesReturned);
         Assert.Equal(2, result.Mods.Count);
+        Assert.Null(result.NameLookupError);
 
         var named = result.Mods[0];
         Assert.Equal(188, named.ModId);
@@ -75,11 +82,77 @@ public class FindFileTests
         Assert.Equal(50, files.GetProperty("count").GetInt32());
         Assert.Equal(80, files.GetProperty("offset").GetInt32());
 
+        // Highest mod ID first, then two more keys so paging is stable.
+        var sort = files.GetProperty("sort");
+        Assert.Equal("DESC", sort[0].GetProperty("modId").GetProperty("direction").GetString());
+        Assert.Equal("ASC", sort[1].GetProperty("gameId").GetProperty("direction").GetString());
+        Assert.Equal("DESC", sort[2].GetProperty("fileId").GetProperty("direction").GetString());
+        Assert.Contains(
+            "modFileContents(filter: $filter, sort: $sort, count: $count, offset: $offset)",
+            Query(handler, 1));
+
         var ids = Variables(handler, 2).GetProperty("ids");
         Assert.Equal(2, ids.GetArrayLength());
         Assert.Equal(188, ids[0].GetProperty("modId").GetInt32());
         Assert.Equal(7286, ids[0].GetProperty("gameId").GetInt32());
         Assert.Equal(96, ids[1].GetProperty("modId").GetInt32());
+
+        // Without an explicit count the API would return only its default page of mods.
+        Assert.Equal(2, Variables(handler, 2).GetProperty("count").GetInt32());
+        Assert.Contains("legacyMods(ids: $ids, count: $count)", Query(handler, 2));
+    }
+
+    [Fact]
+    public async Task A_failed_name_lookup_keeps_the_matches_and_says_what_happened()
+    {
+        var handler = new FakeHandler(
+            FakeHandler.Json(Game),
+            FakeHandler.Json(Files),
+            FakeHandler.Json("upstream broke", HttpStatusCode.BadGateway));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "rpg_param", GameDomain = "kingdomcomedeliverance2" });
+
+        Assert.Contains("502", result.NameLookupError);
+        Assert.Equal(203, result.TotalFiles);
+        Assert.Equal([188, 96], result.Mods.Select(m => m.ModId));
+        Assert.All(result.Mods, m => Assert.Null(m.Name));
+        Assert.Equal("https://www.nexusmods.com/kingdomcomedeliverance2/mods/188", result.Mods[0].Url);
+        Assert.Equal(3, result.Mods.Sum(m => m.Files.Count));
+    }
+
+    [Fact]
+    public async Task A_rate_limit_during_the_name_lookup_is_still_an_error()
+    {
+        var limited = FakeHandler.Json("", HttpStatusCode.TooManyRequests);
+        limited.Headers.Add("Retry-After", "60");
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(Files), limited);
+
+        var ex = await Assert.ThrowsAsync<RateLimitedException>(() =>
+            Find(handler, new FindFileRequest { Pattern = "rpg_param", GameDomain = "kingdomcomedeliverance2" }));
+
+        Assert.Equal(TimeSpan.FromSeconds(60), ex.RetryAfter);
+    }
+
+    [Fact]
+    public async Task The_same_mod_returned_twice_by_the_name_lookup_is_harmless()
+    {
+        var twice = Mods.Replace("\"nodes\":[", "\"nodes\":[" + OneMod + ",");
+        var handler = new FakeHandler(FakeHandler.Json(Files), FakeHandler.Json(twice));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "rpg_param" });
+
+        Assert.Equal("Weightless Items", result.Mods[0].Name);
+    }
+
+    [Fact]
+    public async Task A_blank_game_is_invalid_rather_than_meaning_all_games()
+    {
+        var handler = new FakeHandler();
+
+        await Assert.ThrowsAsync<InvalidInputException>(() =>
+            Find(handler, new FindFileRequest { Pattern = "rpg_param", GameDomain = "" }));
+
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]

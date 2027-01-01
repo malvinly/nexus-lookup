@@ -1,0 +1,283 @@
+using System.Net;
+using System.Text.Json;
+using NexusLookup.Core;
+using NexusLookup.Core.Tests;
+
+namespace NexusLookup.Cli.Tests;
+
+/// <summary>
+/// Runs whole command lines through <see cref="App"/> with a fake network, and checks the
+/// contract a caller relies on: what goes to stdout, what goes to stderr, and the exit code.
+///
+/// These tests swap the process-wide console writers, so they must not run at the same
+/// time as each other. xUnit runs the tests of one class one after another, which is why
+/// they are all in this class.
+/// </summary>
+public class CliTests
+{
+    private sealed record CliRun(int ExitCode, string Out, string Err);
+
+    private static async Task<CliRun> Run(FakeHandler handler, params string[] args)
+    {
+        var catalog = new NexusCatalog(handler.CreateClient());
+        var originalOut = Console.Out;
+        var originalError = Console.Error;
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        Console.SetOut(stdout);
+        Console.SetError(stderr);
+
+        try
+        {
+            var exitCode = await App.RunAsync(args, catalog);
+            return new CliRun(exitCode, stdout.ToString(), stderr.ToString());
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+        }
+    }
+
+    private static string Mods(int total, string nodes = "") =>
+        """{"data":{"game":{"id":7286},"mods":{"totalCount":TOTAL,"nodes":[NODES]}}}"""
+            .Replace("TOTAL", total.ToString())
+            .Replace("NODES", nodes);
+
+    private const string AdultMod =
+        """
+        {"modId":157,"name":"The Master Lockpicker","author":"Someone","summary":"Easier lockpicking.",
+         "version":"1.4","updatedAt":"2025-03-14T01:20:34Z","downloads":253881,"endorsements":3768,
+         "adultContent":true,"game":{"domainName":"kingdomcomedeliverance2"}}
+        """;
+
+    private static JsonElement Variables(FakeHandler handler, int request = 0) =>
+        JsonDocument.Parse(handler.Requests[request].Body).RootElement.GetProperty("variables");
+
+    [Fact]
+    public async Task No_matches_is_a_success_that_says_zero()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Mods(0)));
+
+        var run = await Run(handler, "search", "--game", "kingdomcomedeliverance2", "--phrase", "nothing");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal("0 matches.", run.Out.Trim());
+        Assert.Equal("", run.Err);
+    }
+
+    [Fact]
+    public async Task Search_prints_the_total_first_then_each_mod()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Mods(70, AdultMod)));
+
+        var run = await Run(handler, "search", "--phrase", "lockpicking");
+
+        Assert.Equal(0, run.ExitCode);
+        var lines = run.Out.Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Equal("70 matches, showing 1-1. Use --offset 1 for more.", lines[0]);
+        Assert.Contains("[157] The Master Lockpicker  (v1.4, by Someone)  [ADULT]", lines);
+        Assert.Contains("253,881 downloads, 3,768 endorsements, updated 2025-03-14", lines);
+        Assert.Contains("https://www.nexusmods.com/kingdomcomedeliverance2/mods/157", lines);
+        Assert.Equal("", run.Err);
+    }
+
+    [Fact]
+    public async Task Json_output_is_the_typed_result()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Mods(70, AdultMod)));
+
+        var run = await Run(handler, "search", "--phrase", "lockpicking", "--json");
+
+        Assert.Equal(0, run.ExitCode);
+        var json = JsonDocument.Parse(run.Out).RootElement;
+        Assert.Equal(70, json.GetProperty("totalCount").GetInt32());
+        var mod = json.GetProperty("mods")[0];
+        Assert.Equal(157, mod.GetProperty("modId").GetInt32());
+        Assert.True(mod.GetProperty("adultContent").GetBoolean());
+        Assert.Equal("https://www.nexusmods.com/kingdomcomedeliverance2/mods/157", mod.GetProperty("url").GetString());
+    }
+
+    [Fact]
+    public async Task Every_search_option_reaches_the_request_it_belongs_to()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Mods(0)));
+
+        var run = await Run(
+            handler,
+            "search", "-g", "skyrim", "-p", "horse", "-p", "mount",
+            "--match", "title", "--author", "someone", "--category", "gameplay", "--tag", "lore",
+            "--updated-since", "2026-01-01", "--created-since", "2025-01-01",
+            "--min-downloads", "1000", "--min-endorsements", "50",
+            "--sort", "endorsements", "--limit", "7", "--offset", "14", "--exclude-adult");
+
+        Assert.Equal(0, run.ExitCode);
+        var variables = Variables(handler);
+        var filter = variables.GetProperty("filter");
+        string Value(string field) => filter.GetProperty(field)[0].GetProperty("value").ToString();
+
+        Assert.Equal("skyrim", variables.GetProperty("domain").GetString());
+        Assert.Equal("skyrim", Value("gameDomainName"));
+        Assert.Equal("gameplay", Value("categoryName"));
+        Assert.Equal("lore", Value("tag"));
+        Assert.Equal("1767225600", Value("updatedAt")); // 2026-01-01
+        Assert.Equal("1735689600", Value("createdAt")); // 2025-01-01
+        Assert.Equal("1000", Value("downloads"));
+        Assert.Equal("50", Value("endorsements"));
+        Assert.Equal("False", Value("adultContent"));
+
+        var groups = filter.GetProperty("filter");
+        var phrases = groups[0];
+        Assert.Equal(2, phrases.GetProperty("nameStemmed").GetArrayLength());
+        Assert.Equal("mount", phrases.GetProperty("name")[1].GetProperty("value").GetString());
+        Assert.False(phrases.TryGetProperty("description", out _)); // --match title
+        Assert.Equal("someone", groups[1].GetProperty("author")[0].GetProperty("value").GetString());
+
+        Assert.True(variables.GetProperty("sort")[0].TryGetProperty("endorsements", out _));
+        Assert.Equal(7, variables.GetProperty("count").GetInt32());
+        Assert.Equal(14, variables.GetProperty("offset").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_missing_game_exits_3()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(
+            """{"errors":[{"message":"Game not found. Could not find Game nope","path":["game"],"extensions":{"code":"GAME_NOT_FOUND"}}],"data":{"game":null}}"""));
+
+        var run = await Run(handler, "search", "--game", "nope", "--phrase", "x");
+
+        Assert.Equal(3, run.ExitCode);
+        Assert.Equal("", run.Out);
+        Assert.StartsWith("error: Game not found", run.Err);
+    }
+
+    [Fact]
+    public async Task A_rate_limit_exits_4_and_says_how_long_to_wait()
+    {
+        var limited = FakeHandler.Json("", HttpStatusCode.TooManyRequests);
+        limited.Headers.Add("Retry-After", "120");
+        var handler = new FakeHandler(limited);
+
+        var run = await Run(handler, "search", "--phrase", "x");
+
+        Assert.Equal(4, run.ExitCode);
+        Assert.Equal("", run.Out);
+        Assert.Contains("Retry after 120 seconds", run.Err);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task An_api_failure_exits_1()
+    {
+        var handler = new FakeHandler(FakeHandler.Json("upstream broke", HttpStatusCode.BadGateway));
+
+        var run = await Run(handler, "games", "skyrim");
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal("", run.Out);
+        Assert.StartsWith("error: The Nexus Mods API returned HTTP 502", run.Err);
+    }
+
+    [Theory]
+    [InlineData("search")] // nothing to search for
+    [InlineData("search", "--phrase", "x", "--limit", "500")]
+    [InlineData("search", "--phrase", "x", "--updated-since", "yesterday")]
+    [InlineData("search", "--game", "skyrim", "--phrase", "")] // must not become "list the whole game"
+    [InlineData("search", "--game", "", "--phrase", "x")] // must not become "search all games"
+    [InlineData("search", "--phrase", "x", "--match", "title,description")] // parses as an unnamed enum value
+    [InlineData("search", "--phrase", "x", "--match", "7")]
+    [InlineData("search", "--phrase", "x", "--match", "nonsense")]
+    [InlineData("show", "157")] // --game is required
+    [InlineData("show", "abc", "--game", "skyrim")]
+    [InlineData("find-file", "ab")]
+    [InlineData("find-file", "rpg_param", "--game", "")]
+    [InlineData("nosuchcommand")]
+    public async Task Invalid_input_exits_2_with_nothing_on_stdout_and_nothing_sent(params string[] args)
+    {
+        var handler = new FakeHandler();
+
+        var run = await Run(handler, args);
+
+        Assert.Equal(2, run.ExitCode);
+        Assert.Equal("", run.Out);
+        Assert.StartsWith("error: ", run.Err);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task The_paging_hint_never_suggests_an_offset_past_the_cap()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Mods(5000, AdultMod)));
+
+        var run = await Run(handler, "search", "--phrase", "x", "--offset", "1000");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.StartsWith(
+            "5,000 matches, showing 1,001-1,001. More remain, but paging stops at offset 1000. Narrow the search instead.",
+            run.Out);
+        Assert.DoesNotContain("--offset 1001", run.Out);
+    }
+
+    [Fact]
+    public async Task Games_has_no_offset_option_so_its_hint_does_not_mention_one()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(
+            """{"data":{"games":{"totalCount":4,"nodes":[{"id":1704,"name":"Skyrim Special Edition","domainName":"skyrimspecialedition","modCount":149957}]}}}"""));
+
+        var run = await Run(handler, "games", "skyrim", "--limit", "1");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.StartsWith("4 games, showing 1-1. Raise --limit or use a more specific name to see the rest.", run.Out);
+        Assert.DoesNotContain("--offset", run.Out);
+        Assert.Contains("domain: skyrimspecialedition    id: 1704    mods: 149,957", run.Out);
+    }
+
+    [Fact]
+    public async Task Show_says_when_the_description_and_the_file_list_are_cut()
+    {
+        var handler = new FakeHandler(
+            FakeHandler.Json("""{"data":{"game":{"id":7286,"name":"Kingdom Come: Deliverance II","domainName":"kingdomcomedeliverance2"}}}"""),
+            FakeHandler.Json(
+                """
+                {"data":{
+                  "mod":{"modId":157,"name":"The Master Lockpicker","summary":"Adjusts lockpicking.",
+                    "description":"A fairly long description of the mod.","author":"Someone","uploader":{"name":"SomeAccount"},
+                    "version":"1.4","status":"published","category":"Gameplay","adultContent":false,
+                    "createdAt":"2025-02-07T01:12:30Z","updatedAt":"2025-03-14T01:20:34Z","downloads":10,"endorsements":2,
+                    "tags":[],
+                    "modRequirements":{
+                      "dlcRequirements":[{"gameExpansion":{"name":"Legacy of the Forge"}}],
+                      "nexusRequirements":{"totalCount":0,"nodes":[]},
+                      "modsRequiringThisMod":{"totalCount":0,"nodes":[]}}},
+                  "modFiles":[
+                    {"fileId":1,"name":"Main","version":"1.4","category":"MAIN","date":1741915234,"sizeInBytes":"2048","uri":"Main.zip","description":null,"totalDownloads":5},
+                    {"fileId":2,"name":"Old","version":"1.0","category":"OLD_VERSION","date":1741915000,"sizeInBytes":"1024","uri":"Old.zip","description":null,"totalDownloads":5}]}}
+                """));
+
+        var run = await Run(handler, "show", "157", "--game", "kingdomcomedeliverance2", "--max-chars", "8", "--max-files", "1");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Contains("[Description truncated: showing 8 of 37 characters. Use --max-chars to see more.]", run.Out);
+        Assert.Contains("Files (2, showing 1):", run.Out);
+        Assert.Contains("[File list truncated: showing 1 of 2. Use --max-files to see more.]", run.Out);
+        Assert.Contains("Requires (0):", run.Out);
+        Assert.Contains("Requires DLC (1):", run.Out);
+        Assert.Contains("  - Legacy of the Forge", run.Out);
+    }
+
+    [Fact]
+    public async Task Find_file_says_when_mod_names_could_not_be_loaded()
+    {
+        var handler = new FakeHandler(
+            FakeHandler.Json("""{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":13327,"filePath":"A/rpg_param.xml","fileSize":"2048"}]}}}"""),
+            FakeHandler.Json("upstream broke", HttpStatusCode.BadGateway));
+
+        var run = await Run(handler, "find-file", "rpg_param");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.StartsWith("1 matching file, showing 1-1.", run.Out);
+        Assert.Contains("[Mod names could not be loaded, so mods are listed by ID only:", run.Out);
+        Assert.Contains("[188] (name not loaded)", run.Out);
+        Assert.Contains("- A/rpg_param.xml  (file 13327, 2 KB)", run.Out);
+    }
+}

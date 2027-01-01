@@ -58,10 +58,10 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             .Select(mod => new ModSummary(
                 GameDomain: mod.Game.DomainName,
                 ModId: mod.ModId,
-                Name: mod.Name,
-                Author: mod.Author,
+                Name: TextCleaner.Label(mod.Name),
+                Author: NullIfEmpty(TextCleaner.Label(mod.Author)),
                 Summary: TextCleaner.ToSingleLine(mod.Summary),
-                Version: mod.Version,
+                Version: TextCleaner.Label(mod.Version),
                 UpdatedAt: mod.UpdatedAt,
                 Downloads: mod.Downloads,
                 Endorsements: mod.Endorsements,
@@ -98,7 +98,9 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
 
         return new GamesResult(
             data.Games.TotalCount,
-            data.Games.Nodes.Select(g => new GameInfo(g.Id, g.Name, g.DomainName, g.ModCount)).ToList());
+            data.Games.Nodes
+                .Select(g => new GameInfo(g.Id, TextCleaner.Label(g.Name), g.DomainName, g.ModCount))
+                .ToList());
     }
 
     /// <summary>Gets one mod's details: description, tags, requirements and files.</summary>
@@ -112,7 +114,7 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         var query = $$"""
             query($game: ID!, $mod: ID!) {
               mod(gameId: $game, modId: $mod) {
-                uid modId name summary description author uploader { name } version status category
+                modId name summary description author uploader { name } version status category
                 adultContent createdAt updatedAt downloads endorsements
                 tags { name }
                 modRequirements {
@@ -128,7 +130,7 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
                 }
               }
               modFiles(gameId: $game, modId: $mod) {
-                uid fileId name version category date sizeInBytes uri description totalDownloads
+                fileId name version category date sizeInBytes uri description totalDownloads
               }
             }
             """;
@@ -152,13 +154,12 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             .Take(show.MaxFiles)
             .Select(f => new ModFileInfo(
                 FileId: f.FileId,
-                Uid: f.Uid,
-                Name: f.Name,
-                Version: f.Version,
+                Name: TextCleaner.Label(f.Name),
+                Version: TextCleaner.Label(f.Version),
                 Category: f.Category,
                 UploadedAt: DateTimeOffset.FromUnixTimeSeconds(f.Date),
                 SizeBytes: f.SizeInBytes,
-                FileName: f.Uri,
+                FileName: TextCleaner.Label(f.Uri),
                 Description: NullIfEmpty(TextCleaner.ToSingleLine(f.Description)),
                 Downloads: f.TotalDownloads))
             .ToList();
@@ -166,30 +167,29 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         return new ModDetails
         {
             GameDomain = game.DomainName,
-            GameName = game.Name,
+            GameName = TextCleaner.Label(game.Name),
             GameId = game.Id,
             ModId = mod.ModId,
-            Uid = mod.Uid,
-            Name = mod.Name,
+            Name = TextCleaner.Label(mod.Name),
             Summary = TextCleaner.ToSingleLine(mod.Summary),
-            Author = mod.Author,
-            Uploader = mod.Uploader.Name,
-            Version = mod.Version,
-            Status = mod.Status,
-            Category = mod.Category,
+            Author = NullIfEmpty(TextCleaner.Label(mod.Author)),
+            Uploader = TextCleaner.Label(mod.Uploader.Name),
+            Version = TextCleaner.Label(mod.Version),
+            Status = TextCleaner.Label(mod.Status),
+            Category = TextCleaner.Label(mod.Category),
             AdultContent = mod.AdultContent ?? false,
             CreatedAt = mod.CreatedAt,
             UpdatedAt = mod.UpdatedAt,
             Downloads = mod.Downloads,
             Endorsements = mod.Endorsements,
             Url = ModUrl(game.DomainName, mod.ModId),
-            Tags = mod.Tags.Select(t => t.Name).ToList(),
+            Tags = mod.Tags.Select(t => TextCleaner.Label(t.Name)).ToList(),
             Description = description,
             DescriptionLength = fullDescription.Length,
             DescriptionTruncated = truncated,
             Requirements = mod.ModRequirements.NexusRequirements.Nodes.Select(r => ToRequirement(r, game)).ToList(),
             RequirementCount = mod.ModRequirements.NexusRequirements.TotalCount,
-            DlcRequirements = mod.ModRequirements.DlcRequirements.Select(d => d.GameExpansion.Name).ToList(),
+            DlcRequirements = mod.ModRequirements.DlcRequirements.Select(d => TextCleaner.Label(d.GameExpansion.Name)).ToList(),
             RequiredBy = mod.ModRequirements.ModsRequiringThisMod.Nodes.Select(r => ToRequirement(r, game)).ToList(),
             RequiredByCount = mod.ModRequirements.ModsRequiringThisMod.TotalCount,
             Files = files,
@@ -217,8 +217,13 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         var filesVariables = new JsonObject
         {
             ["filter"] = FilterBuilder.FileContentsFilter(find.Pattern, game?.Id),
-            // The API cannot sort these by relevance. Newest mods first is the most useful order it offers.
-            ["sort"] = new JsonArray(new JsonObject { ["modId"] = new JsonObject { ["direction"] = "DESC" } }),
+            // The API cannot sort files by relevance, only by these IDs. Highest mod ID first means
+            // newest mod first within one game. Mod IDs are numbered per game, so across games the
+            // order says nothing useful. The other two keys only make the order stable for paging.
+            ["sort"] = new JsonArray(
+                new JsonObject { ["modId"] = new JsonObject { ["direction"] = "DESC" } },
+                new JsonObject { ["gameId"] = new JsonObject { ["direction"] = "ASC" } },
+                new JsonObject { ["fileId"] = new JsonObject { ["direction"] = "DESC" } }),
             ["count"] = find.Limit,
             ["offset"] = find.Offset,
         };
@@ -227,8 +232,21 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             .ModFileContents;
 
         // The file search returns IDs only. One more call fetches the names of the mods involved.
+        // The matches are the answer and the names only decorate it, so if that call fails the
+        // matches are still returned, with the reason in NameLookupError. A rate limit is not
+        // caught here: it always surfaces as an error.
         var groups = files.Nodes.GroupBy(f => (f.GameId, f.ModId)).ToList();
-        var mods = await GetModsByIdAsync(groups.Select(g => g.Key).ToList(), cancellationToken);
+        Dictionary<(int GameId, int ModId), LegacyMod> mods;
+        string? nameLookupError = null;
+        try
+        {
+            mods = await GetModsByIdAsync(groups.Select(g => g.Key).ToList(), cancellationToken);
+        }
+        catch (ApiException ex)
+        {
+            mods = [];
+            nameLookupError = ex.Message;
+        }
 
         var matches = groups
             .Select(group =>
@@ -241,16 +259,16 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
                     GameId: gameId,
                     GameDomain: domain,
                     ModId: modId,
-                    Name: mod?.Name,
-                    Author: mod?.Author,
+                    Name: mod is null ? null : TextCleaner.Label(mod.Name),
+                    Author: NullIfEmpty(TextCleaner.Label(mod?.Author)),
                     Downloads: mod?.Downloads,
                     AdultContent: mod?.AdultContent,
                     Url: domain is null ? null : ModUrl(domain, modId),
-                    Files: group.Select(f => new FileMatch(f.FileId, f.FilePath, f.FileSize)).ToList());
+                    Files: group.Select(f => new FileMatch(f.FileId, TextCleaner.Label(f.FilePath), f.FileSize)).ToList());
             })
             .ToList();
 
-        return new FindFileResult(files.TotalCount, find.Offset, files.Nodes.Count, matches);
+        return new FindFileResult(files.TotalCount, find.Offset, files.Nodes.Count, matches, nameLookupError);
     }
 
     /// <summary>Resolves a game domain to the game, or throws <see cref="NotFoundException"/>.</summary>
@@ -294,14 +312,22 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
 
         var data = await graphQl.QueryAsync<LegacyModsData>(query, variables, cancellationToken);
 
-        return data.LegacyMods.Nodes.ToDictionary(mod => (mod.Game.Id, mod.ModId));
+        // Filled with the indexer rather than ToDictionary, which would throw if the API ever
+        // returned the same mod twice.
+        var mods = new Dictionary<(int GameId, int ModId), LegacyMod>();
+        foreach (var mod in data.LegacyMods.Nodes)
+        {
+            mods[(mod.Game.Id, mod.ModId)] = mod;
+        }
+
+        return mods;
     }
 
     private static ModRequirement ToRequirement(RequirementNode requirement, GameNode game)
     {
         // The API leaves "url" empty for mods hosted on Nexus, so build it from the IDs.
         // That only works for mods of the same game, because only this game's domain is known here.
-        var url = NullIfEmpty(requirement.Url);
+        var url = NullIfEmpty(TextCleaner.Label(requirement.Url));
         if (url is null
             && requirement.GameId == game.Id.ToString(CultureInfo.InvariantCulture)
             && int.TryParse(requirement.ModId, NumberStyles.None, CultureInfo.InvariantCulture, out var modId))
@@ -310,7 +336,7 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         }
 
         return new ModRequirement(
-            Name: requirement.ModName,
+            Name: TextCleaner.Label(requirement.ModName),
             Url: url,
             Notes: NullIfEmpty(TextCleaner.ToSingleLine(requirement.Notes)),
             External: requirement.ExternalRequirement);

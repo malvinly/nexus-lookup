@@ -56,7 +56,40 @@ public class LiveTests
         var two = await catalog.SearchAsync(
             new SearchRequest { GameDomain = Kcd2, Phrases = ["lockpicking", "lock pick"], Limit = 1 }, CancellationToken.None);
 
-        Assert.True(two.TotalCount >= one.TotalCount, $"one {one.TotalCount}, two {two.TotalCount}");
+        // Strictly more: on 2027-01-01 these were 63 and 70. Equal counts would mean the
+        // second phrase was ignored.
+        Assert.True(two.TotalCount > one.TotalCount, $"one {one.TotalCount}, two {two.TotalCount}");
+    }
+
+    [LiveFact]
+    public async Task A_well_known_mod_is_on_the_first_page_of_a_default_search()
+    {
+        var result = await CreateCatalog().SearchAsync(
+            new SearchRequest { GameDomain = Kcd2, Phrases = ["lockpicking"] }, CancellationToken.None);
+
+        // "The Master Lockpicker" (mod 157) was third on 2027-01-01. If relevance order ever
+        // buried title matches under description matches, existence checks would miss mods.
+        Assert.Contains(result.Mods, m => m.ModId == 157);
+    }
+
+    [LiveFact]
+    public async Task A_full_page_of_real_mods_deserializes_and_paging_moves_on()
+    {
+        var catalog = CreateCatalog();
+
+        // 80 real rows exercise the "the API must send this field" assumptions far better than one.
+        var first = await catalog.SearchAsync(
+            new SearchRequest { GameDomain = Kcd2, Limit = SearchRequest.MaxLimit }, CancellationToken.None);
+        var second = await catalog.SearchAsync(
+            new SearchRequest { GameDomain = Kcd2, Limit = SearchRequest.MaxLimit, Offset = SearchRequest.MaxLimit },
+            CancellationToken.None);
+
+        Assert.Equal(SearchRequest.MaxLimit, first.Mods.Count);
+        Assert.Equal(SearchRequest.MaxLimit, second.Mods.Count);
+        Assert.Empty(first.Mods.Select(m => m.ModId).Intersect(second.Mods.Select(m => m.ModId)));
+
+        // The default sort without a phrase is downloads, highest first.
+        Assert.True(first.Mods[0].Downloads >= first.Mods[^1].Downloads);
     }
 
     [LiveFact]
@@ -84,6 +117,17 @@ public class LiveTests
         Assert.Equal("The Master Lockpicker", mod.Name);
         Assert.NotEmpty(mod.Description);
         Assert.NotEmpty(mod.Files);
+    }
+
+    [LiveFact]
+    public async Task Show_reads_mods_that_have_requirements()
+    {
+        // Mod 14 ("Unlimited Saving II") had mods requiring it on 2027-01-01.
+        var mod = await CreateCatalog().GetModAsync(
+            new ShowRequest { GameDomain = Kcd2, ModId = 14 }, CancellationToken.None);
+
+        Assert.True(mod.RequiredByCount > 0);
+        Assert.All(mod.RequiredBy, r => Assert.StartsWith("https://www.nexusmods.com/", r.Url));
     }
 
     [LiveFact]

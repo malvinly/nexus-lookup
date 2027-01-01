@@ -13,7 +13,7 @@ internal static class FindFileCommand
         };
         var game = new Option<string?>("--game", "-g")
         {
-            Description = "Game domain name, for example kingdomcomedeliverance2. Leave out to search all games.",
+            Description = "Game domain name, for example kingdomcomedeliverance2. Recommended: without it all games are searched and the order of the results means nothing.",
         };
         var limit = new Option<int>("--limit")
         {
@@ -28,7 +28,7 @@ internal static class FindFileCommand
         var command = new Command(
             "find-file",
             """
-            Find mods whose archives contain a file name or path, grouped by mod, newest mods first. The total counts matching files, not mods. Archive listings show a .pak file but not what is inside it.
+            Find mods whose archives contain a file name or path, grouped by mod. The total counts matching files, not mods. With --game the newest mods come first. A match proves a mod ships that file; no match proves little, because files packed inside a .pak or similar archive are not listed.
 
             Examples:
               nexus-lookup find-file rpg_param --game kingdomcomedeliverance2

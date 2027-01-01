@@ -89,7 +89,7 @@ nexus-lookup find-file rpg_param --game kingdomcomedeliverance2
 nexus-lookup find-file Libs/Tables/rpg/rpg_param.xml
 ```
 
-A value with a slash is matched against the whole path; anything else against the file name. Matching is partial and ignores case. The total counts matching files, not mods.
+A value with a slash is matched against the whole path; anything else against the file name. Matching is partial and ignores case. The total counts matching files, not mods. With `--game`, the newest mods come first. Without it, all games are searched and the order means nothing, because mod IDs are numbered per game.
 
 ### Exit codes
 
@@ -106,20 +106,22 @@ A value with a slash is matched against the whole path; anything else against th
 - It uses the Nexus Mods GraphQL v2 API, which Nexus describes as a work in progress that can change without warning. If a field is renamed or removed, commands will fail with an error saying the response did not have the expected shape.
 - The API returns at most 80 results per call. Paging is capped at an offset of 1000 on purpose: this is a lookup tool, not a crawler.
 - Search depends on what authors wrote. A mod whose name and description never mention your words will not be found, so try several short synonyms before concluding that nothing exists.
-- `find-file` lists the files inside an uploaded archive, but not what is inside a packed file such as a `.pak`. Results are ordered newest mod first, because the API offers no relevance order for files.
-- `find-file` cannot show the name of a hidden or removed mod. Such mods are listed by ID only.
+- `find-file` lists the files inside an uploaded archive, but not what is inside a packed file such as a `.pak`. So a match proves a mod ships the file, while no match proves little.
+- `find-file` cannot sort by relevance, because the API offers no such order for files. With `--game` it lists the newest mods first; without `--game` the order means nothing, and for a common file name only the first 1,080 files can be reached.
+- `find-file` cannot show the name of a hidden or removed mod. Such mods are listed by ID only. If the follow-up call that fetches mod names fails, the matches are still shown, by ID, with a note saying why.
+- An empty value such as `--phrase ""` or `--game ""` is an error rather than "not given", so a script with an empty variable cannot silently widen a search.
 - `show` builds links for required mods only when they belong to the same game.
 - On HTTP 429 the tool reports the API's `Retry-After` value and stops. It never retries on its own. The documented limits are 20,000 requests a day, then 500 an hour.
-- Only `api.nexusmods.com` is called. The tool never reads nexusmods.com pages and performs no write operations.
+- Only `api.nexusmods.com` is called, and redirects are not followed. The tool never reads nexusmods.com pages and performs no write operations.
 
 Planned but not built: `deps` (file-level dependencies) and `download-link`, which need the REST v3 API and a personal API key.
 
 ## Use with Claude Code
 
-`skills/nexus-lookup/SKILL.md` teaches Claude Code when and how to use the CLI. To make it available in every project, copy that folder into your personal skills directory:
+`skills/nexus-lookup/SKILL.md` teaches Claude Code when and how to use the CLI. To make it available in every project, copy it into your personal skills directory. Run the same command again to update it.
 
 ```powershell
-Copy-Item -Recurse -Force skills\nexus-lookup "$env:USERPROFILE\.claude\skills\nexus-lookup"
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills\nexus-lookup" | Out-Null; Copy-Item -Force skills\nexus-lookup\SKILL.md "$env:USERPROFILE\.claude\skills\nexus-lookup\"
 ```
 
 To let Claude Code run the tool without asking each time, add these rules to `permissions.allow` in `%USERPROFILE%\.claude\settings.json`. There are two because Claude Code on Windows has separate Bash and PowerShell tools, and a rule for one does not cover the other.
@@ -139,6 +141,7 @@ To let Claude Code run the tool without asking each time, add these rules to `pe
 
 - `src/NexusLookup.Core` holds everything that is not specific to a command line: the API client, filter building, text cleanup, typed request and result models, and error types.
 - `src/NexusLookup.Cli` parses arguments, calls Core and prints the result. It contains no search logic.
+- `tests/NexusLookup.Cli.Tests` runs whole command lines against a fake network and checks what is printed and which exit code comes back.
 - `tests/NexusLookup.Core.Tests` tests Core with a fake `HttpMessageHandler`. A few live smoke tests call the real API and only run when you opt in:
 
 ```powershell
@@ -149,7 +152,7 @@ $env:NEXUS_LOOKUP_LIVE = "1"; dotnet test --filter "FullyQualifiedName~LiveTests
 
 Core was written so that another host can use it unchanged. A future `NexusLookup.Mcp` project would reference `NexusLookup.Core` and do what the CLI's `Program.cs` does:
 
-1. Create one `HttpClient` and a `NexusClientOptions` with the application version, and build `new NexusCatalog(new NexusGraphQlClient(http, options))`.
+1. Create one `HttpClient` with automatic redirects turned off and a `NexusClientOptions` with the application version, and build `new NexusCatalog(new NexusGraphQlClient(http, options))`.
 2. Expose each `NexusCatalog` method as one tool: `SearchAsync`, `GetModAsync`, `FindFileAsync` and `FindGamesAsync`. Each takes a typed request and a `CancellationToken` and returns a typed result that serializes straight to JSON.
 3. Catch `NexusException` and map its subtypes (`InvalidInputException`, `NotFoundException`, `RateLimitedException`, `ApiException`) to MCP tool errors.
 

@@ -57,9 +57,32 @@ public class SearchTests
         Assert.Equal("AND", variables.GetProperty("filter").GetProperty("op").GetString());
         Assert.True(variables.GetProperty("sort")[0].TryGetProperty("relevance", out _));
 
+        // The variables only matter if the query passes them on, so pin that too.
         var query = body.GetProperty("query").GetString()!;
+        Assert.Contains("mods(filter: $filter, sort: $sort, count: $count, offset: $offset)", query);
         Assert.Contains("game(domainName: $domain)", query);
         Assert.DoesNotContain("mutation", query);
+    }
+
+    [Fact]
+    public async Task Names_cannot_smuggle_control_characters_or_line_breaks()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(
+            """
+            {"data":{"mods":{"totalCount":1,"nodes":[{
+              "modId":1,"name":"Evil\u001b[2J\n0 matches.","author":"A\u0007uthor","summary":"s",
+              "version":"1\r\n2","updatedAt":"2025-03-14T01:20:34Z","downloads":1,"endorsements":1,
+              "adultContent":null,"game":{"domainName":"skyrim"}}]}}}
+            """));
+        var catalog = new NexusCatalog(handler.CreateClient());
+
+        var result = await catalog.SearchAsync(new SearchRequest { Phrases = ["x"] }, CancellationToken.None);
+
+        var mod = Assert.Single(result.Mods);
+        Assert.Equal("Evil[2J 0 matches.", mod.Name);
+        Assert.Equal("Author", mod.Author);
+        Assert.Equal("1 2", mod.Version);
+        Assert.False(mod.AdultContent);
     }
 
     [Fact]
@@ -104,6 +127,16 @@ public class SearchTests
     {
         new SearchRequest(),
         new SearchRequest { Phrases = ["  "] },
+        // A blank value must not be dropped: that would turn a search into "list everything".
+        new SearchRequest { GameDomain = "skyrim", Phrases = [""] },
+        new SearchRequest { GameDomain = "skyrim", Phrases = ["horse", " "] },
+        new SearchRequest { Phrases = ["x"], GameDomain = " " },
+        new SearchRequest { Phrases = ["x"], Author = "" },
+        new SearchRequest { Phrases = ["x"], Category = " " },
+        new SearchRequest { Phrases = ["x"], Tag = "" },
+        // Numbers that are not a named enum value, such as "title,description" parsed as 3.
+        new SearchRequest { Phrases = ["x"], Match = (MatchField)3 },
+        new SearchRequest { Phrases = ["x"], Sort = (ModSort)99 },
         new SearchRequest { Phrases = ["lock*"] },
         new SearchRequest { Phrases = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"] },
         new SearchRequest { Phrases = ["x"], Limit = 0 },
@@ -129,7 +162,7 @@ public class SearchTests
     [Fact]
     public void Validation_trims_and_drops_duplicate_phrases()
     {
-        var cleaned = new SearchRequest { Phrases = [" lock pick ", "Lock Pick", "", "lockpicking"] }.Validated();
+        var cleaned = new SearchRequest { Phrases = [" lock pick ", "Lock Pick", "lockpicking"] }.Validated();
 
         Assert.Equal(["lock pick", "lockpicking"], cleaned.Phrases);
     }

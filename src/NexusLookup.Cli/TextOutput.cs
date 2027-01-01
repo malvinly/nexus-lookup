@@ -13,7 +13,7 @@ internal static class TextOutput
     public static string Search(SearchResult result)
     {
         var text = new StringBuilder();
-        text.AppendLine(Showing(result.TotalCount, "match", "matches", result.Offset, result.Mods.Count));
+        text.AppendLine(Showing(result.TotalCount, "match", "matches", result.Offset, result.Mods.Count, SearchRequest.MaxOffset));
 
         foreach (var mod in result.Mods)
         {
@@ -62,9 +62,15 @@ internal static class TextOutput
         text.AppendLine();
         text.AppendLine($"Requires{Count(mod.RequirementCount, mod.Requirements.Count)}:");
         AppendRequirements(text, mod.Requirements);
-        foreach (var dlc in mod.DlcRequirements)
+
+        if (mod.DlcRequirements.Count > 0)
         {
-            text.AppendLine($"  - DLC: {dlc}");
+            text.AppendLine();
+            text.AppendLine($"Requires DLC ({mod.DlcRequirements.Count}):");
+            foreach (var dlc in mod.DlcRequirements)
+            {
+                text.AppendLine($"  - {dlc}");
+            }
         }
 
         text.AppendLine();
@@ -94,14 +100,25 @@ internal static class TextOutput
     public static string Files(FindFileResult result)
     {
         var text = new StringBuilder();
-        text.Append(Showing(result.TotalFiles, "matching file", "matching files", result.Offset, result.FilesReturned));
-        text.AppendLine(result.Mods.Count > 0 ? $" These are in {Number(result.Mods.Count)} mod(s):" : "");
+        text.AppendLine(Showing(result.TotalFiles, "matching file", "matching files", result.Offset, result.FilesReturned, FindFileRequest.MaxOffset));
+
+        if (result.Mods.Count > 0)
+        {
+            text.AppendLine($"The files shown are in {Number(result.Mods.Count)} mod(s).");
+        }
+
+        if (result.NameLookupError is not null)
+        {
+            text.AppendLine($"[Mod names could not be loaded, so mods are listed by ID only: {result.NameLookupError}]");
+        }
 
         foreach (var mod in result.Mods)
         {
-            var details = mod.Name is null
-                ? "(name unavailable; the mod may be hidden or removed)"
-                : $"{mod.Name}  ({By(mod.Author).TrimStart(',', ' ')}, {Number(mod.Downloads ?? 0)} downloads){Adult(mod.AdultContent ?? false)}";
+            var details = mod.Name is not null
+                ? $"{mod.Name}  ({By(mod.Author).TrimStart(',', ' ')}, {Number(mod.Downloads ?? 0)} downloads){Adult(mod.AdultContent ?? false)}"
+                : result.NameLookupError is null
+                    ? "(name unavailable; the mod may be hidden or removed)"
+                    : "(name not loaded)";
 
             text.AppendLine();
             text.AppendLine($"[{mod.ModId}] {details}");
@@ -118,7 +135,7 @@ internal static class TextOutput
     public static string Games(GamesResult result)
     {
         var text = new StringBuilder();
-        text.AppendLine(Showing(result.TotalCount, "game", "games", 0, result.Games.Count));
+        text.AppendLine(Showing(result.TotalCount, "game", "games", 0, result.Games.Count, maxOffset: null));
 
         foreach (var game in result.Games)
         {
@@ -130,8 +147,13 @@ internal static class TextOutput
         return text.ToString().TrimEnd();
     }
 
-    /// <summary>The first line of every list: the total, and which slice of it follows.</summary>
-    private static string Showing(int total, string singular, string plural, int offset, int shown)
+    /// <summary>
+    /// The first line of every list: the total, and which slice of it follows. When more
+    /// remain, it says how to get them, and only suggests something the command accepts:
+    /// <paramref name="maxOffset"/> is the command's paging cap, or null when the command
+    /// has no --offset option at all.
+    /// </summary>
+    private static string Showing(int total, string singular, string plural, int offset, int shown, int? maxOffset)
     {
         var noun = total == 1 ? singular : plural;
 
@@ -141,7 +163,17 @@ internal static class TextOutput
         }
 
         var last = offset + shown;
-        var more = last < total ? $" Use --offset {last} for more." : "";
+        var more = "";
+        if (last < total)
+        {
+            more = maxOffset switch
+            {
+                null => " Raise --limit or use a more specific name to see the rest.",
+                { } max when last > max => $" More remain, but paging stops at offset {max}. Narrow the search instead.",
+                _ => $" Use --offset {last} for more.",
+            };
+        }
+
         return $"{Number(total)} {noun}, showing {Number(offset + 1)}-{Number(last)}.{more}";
     }
 

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -64,6 +65,54 @@ public class NexusGraphQlClientTests
         var ex = await Assert.ThrowsAsync<NotFoundException>(() => Query(handler));
 
         Assert.Equal("Mod not found", ex.Message);
+    }
+
+    [Fact]
+    public async Task A_not_found_deeper_in_the_response_is_an_api_error_not_a_missing_mod()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(
+            """{"errors":[{"message":"User not found","path":["mod","uploader"],"extensions":{"code":"NOT_FOUND"}}],"data":null}"""));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => Query(handler));
+
+        Assert.Contains("User not found", ex.Message);
+    }
+
+    [Fact]
+    public async Task A_not_found_mixed_with_another_error_is_an_api_error()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(
+            """{"errors":[{"message":"Mod not found","path":["mod"],"extensions":{"code":"NOT_FOUND"}},{"message":"Internal server error"}],"data":null}"""));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => Query(handler));
+
+        Assert.Contains("Mod not found", ex.Message);
+        Assert.Contains("Internal server error", ex.Message);
+    }
+
+    [Fact]
+    public async Task Http_429_with_a_date_reports_the_time_left()
+    {
+        var response = FakeHandler.Json("", HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddSeconds(90));
+        var handler = new FakeHandler(response);
+
+        var ex = await Assert.ThrowsAsync<RateLimitedException>(() => Query(handler));
+
+        // The header carries whole seconds and a little time passes, so allow a margin.
+        Assert.InRange(ex.RetryAfter!.Value, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(91));
+    }
+
+    [Fact]
+    public async Task Http_429_with_a_date_in_the_past_means_no_wait()
+    {
+        var response = FakeHandler.Json("", HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddMinutes(-5));
+        var handler = new FakeHandler(response);
+
+        var ex = await Assert.ThrowsAsync<RateLimitedException>(() => Query(handler));
+
+        Assert.Equal(TimeSpan.Zero, ex.RetryAfter);
     }
 
     [Fact]

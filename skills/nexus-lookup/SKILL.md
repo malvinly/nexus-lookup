@@ -29,11 +29,13 @@ Read one mod in full: description, tags, requirements, what requires it, and its
 nexus-lookup show 157 --game kingdomcomedeliverance2
 ```
 
-Find mods whose archives contain a file, by name or by path. Useful for "which mods touch this file?".
+Find mods whose archives contain a file, by name or by path. Useful for "which mods touch this file?". Always pass `--game`: without it the order of the results means nothing.
 
 ```
 nexus-lookup find-file rpg_param --game kingdomcomedeliverance2
 ```
+
+A `find-file` match proves that a mod ships that file. No match proves little, because files packed inside a `.pak` or similar archive are not listed. Never conclude from an empty `find-file` result alone that no mod changes a file.
 
 Add `--json` to any command for structured output, and `--help` to see every option.
 
@@ -42,6 +44,7 @@ Add `--json` to any command for structured output, and `--help` to see every opt
 - The first line always states the total number of matches. `0 matches.` with exit code 0 is a real answer, not a failure.
 - A nonzero exit code is an error, explained on stderr: 2 invalid input, 3 game or mod not found, 4 rate limited, 1 anything else. On exit code 4, tell the user how long the API asked to wait. Do not retry in a loop.
 - Results are capped at 80 per call. Use `--offset` for the next page only when the user needs more. Never page through a whole game or the whole catalog.
+- An empty value such as `--phrase ""` is rejected with exit code 2 rather than ignored, so a search never silently becomes "list everything".
 - Adult mods are included and marked `[ADULT]`. Add `--exclude-adult` to leave them out.
 
 ## Before saying a mod does not exist
@@ -53,7 +56,7 @@ One empty search is not enough. Authors name things unpredictably.
 - Keep the default `--match both`, which also searches descriptions.
 - Drop filters such as `--min-downloads` and `--category`, which can hide a small or miscategorized mod.
 - Check the `--game` domain with `nexus-lookup games`.
-- If you know a file such a mod would have to change, try `find-file`.
+- If you know a file such a mod would have to change, try `find-file`. A hit there is evidence that a mod exists; a miss is not evidence that none does.
 
 Then report what you searched for, so the user can judge how thorough the check was.
 

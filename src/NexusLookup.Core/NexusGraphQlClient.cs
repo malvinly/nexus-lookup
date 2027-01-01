@@ -109,40 +109,54 @@ public sealed class NexusGraphQlClient(HttpClient http, NexusClientOptions optio
 
     /// <summary>
     /// Turns a GraphQL "errors" array into one exception carrying every message.
-    /// "Not found" is recognized by the error code ("NOT_FOUND", "GAME_NOT_FOUND").
+    /// It is "not found" only when every error says that the thing asked for at the top of
+    /// the query (the game, the mod) does not exist. Anything else, including a missing
+    /// object nested deeper in the response, is an API error: callers read "not found" as
+    /// "this mod does not exist", so it must not be reported by accident.
     /// </summary>
     private static NexusException ToException(JsonElement errors)
     {
         var messages = new List<string>();
-        var notFound = false;
+        var allNotFound = true;
 
         foreach (var error in errors.EnumerateArray())
         {
-            if (error.ValueKind != JsonValueKind.Object)
-            {
-                continue;
-            }
-
-            if (error.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String)
+            if (error.ValueKind == JsonValueKind.Object
+                && error.TryGetProperty("message", out var message)
+                && message.ValueKind == JsonValueKind.String)
             {
                 messages.Add(message.GetString()!);
             }
 
-            if (error.TryGetProperty("extensions", out var extensions)
-                && extensions.ValueKind == JsonValueKind.Object
-                && extensions.TryGetProperty("code", out var code)
-                && code.ValueKind == JsonValueKind.String
-                && code.GetString()!.EndsWith("NOT_FOUND", StringComparison.Ordinal))
-            {
-                notFound = true;
-            }
+            allNotFound &= IsTopLevelNotFound(error);
         }
 
         var summary = messages.Count > 0 ? string.Join("; ", messages) : "no message given";
 
-        return notFound
+        return allNotFound
             ? new NotFoundException(summary)
             : new ApiException($"The Nexus Mods API reported an error: {summary}");
+    }
+
+    /// <summary>
+    /// True for an error whose code ends in NOT_FOUND ("NOT_FOUND", "GAME_NOT_FOUND") and
+    /// whose "path" names a top-level field of the query, such as ["mod"] or ["game"].
+    /// </summary>
+    private static bool IsTopLevelNotFound(JsonElement error)
+    {
+        if (error.ValueKind != JsonValueKind.Object
+            || !error.TryGetProperty("extensions", out var extensions)
+            || extensions.ValueKind != JsonValueKind.Object
+            || !extensions.TryGetProperty("code", out var code)
+            || code.ValueKind != JsonValueKind.String
+            || !code.GetString()!.EndsWith("NOT_FOUND", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return !error.TryGetProperty("path", out var path)
+            || path.ValueKind != JsonValueKind.Array
+            || path.GetArrayLength() <= 1;
     }
 
     /// <summary>Retry-After is either a number of seconds or a date. Both become a wait time.</summary>

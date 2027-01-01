@@ -15,15 +15,18 @@ Live smoke tests call the real API and only run when `NEXUS_LOOKUP_LIVE=1` is se
 ## Layout
 
 - `src/NexusLookup.Core`: class library. API client, filter building, text cleanup, typed request and result models, error types.
-- `src/NexusLookup.Cli`: console app (`nexus-lookup`). Parses arguments, calls Core, prints results. No search logic.
-- `tests/NexusLookup.Core.Tests`: xUnit tests for Core, using a fake `HttpMessageHandler`.
+- `src/NexusLookup.Cli`: console app (`nexus-lookup`). Parses arguments, calls Core, prints results. No search logic. `Program.cs` only creates the `HttpClient` and catalog; `App.cs` builds and runs the command line so tests can call it.
+- `tests/NexusLookup.Core.Tests`: xUnit tests for Core, using a fake `HttpMessageHandler` (`FakeHandler.cs`, which the CLI tests link to rather than copy).
+- `tests/NexusLookup.Cli.Tests`: runs whole command lines through `App.RunAsync` against a fake network and checks stdout, stderr and the exit code. These tests swap the console writers, so keep them all in the one class.
 - `skills/nexus-lookup/SKILL.md`: the Claude Code skill that teaches Claude to use the CLI.
 
 ## Design rules
 
 - Core never touches the console, command-line arguments, environment variables or exit codes. The host passes settings in through `NexusClientOptions`. A future `NexusLookup.Mcp` host must be able to use Core unchanged, but nothing is built for it yet: no interfaces or extension points for it.
 - Each operation is one async method on `NexusCatalog` that takes a typed request and a `CancellationToken` and returns a typed result, never formatted text.
-- Input validation and limits live in Core (`Validated()` on each request type), so every host behaves the same.
+- Input validation and limits live in Core (`Validated()` on each request type), so every host behaves the same. An optional value that is given but blank is an error, never "not given": dropping it would silently widen a search.
+- This tool is used by an LLM to decide whether a mod exists. The worst failure is a confident wrong answer with exit code 0, so prefer an explicit error over guessing, and say in the output whenever a result is partial or capped.
+- Every short text field from the API (names, authors, versions, tags, file paths) goes through `TextCleaner.Label`, and descriptions through `TextCleaner.ToPlainText`, so no result carries control characters.
 - Expected failures are exceptions derived from `NexusException`: `InvalidInputException`, `NotFoundException`, `RateLimitedException`, `ApiException`. The CLI maps them to stderr text and exit codes in one place (`Runner.cs`): 0 success including zero matches, 1 API or network error, 2 invalid input, 3 not found, 4 rate limited.
 - Results go to stdout, as compact text by default and JSON with `--json`. Errors go to stderr. Every list result states its total count first.
 - `NexusGraphQlClient` is the only class that talks to GraphQL v2. Phase 2 (REST v3) gets its own separate client class.
@@ -62,4 +65,7 @@ Endpoint: `POST https://api.nexusmods.com/v2/graphql`. No key is needed for the 
 - `mod(gameId:, modId:)` and `modFiles(gameId:, modId:)` take the numeric game ID. Requirements are under `mod.modRequirements`; their `url` is empty for Nexus-hosted mods, so URLs are built from the IDs.
 - Descriptions are BBCode mixed with `<br />` tags and HTML entities.
 - `modFileContents` filters: `gameId` (integer), `fileNameWildcard`, `filePathWildcard` (both case-insensitive). Results carry IDs only, so mod names come from a follow-up `legacyMods(ids: [{ gameId, modId }])` call. Paths use forward slashes. A `.pak` file is listed but not its contents.
+- `modFileContents` can only be sorted by `gameId`, `modId` and `fileId`, and accepts several sort keys. Mod IDs are numbered per game, so "highest mod ID first" means newest first only within one game.
+- Every field the response types in `GraphQlResponses.cs` treat as required is declared non-null in the schema. `author`, `adultContent`, a file's `description` and `sizeInBytes`, a requirement's `notes` and a game's `modCount` are nullable.
+- Relevance order puts title matches first: "The Master Lockpicker" was third for "lockpicking" in KCD2.
 - A mod's `uid` is `(gameId << 32) | modId`.

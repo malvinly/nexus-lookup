@@ -47,6 +47,34 @@ public class TextCleanerTests
     }
 
     [Fact]
+    public void An_image_tag_that_is_never_closed_does_not_swallow_the_text_after_it()
+    {
+        var text = TextCleaner.ToPlainText("[img]a.png then [b]kept[/b] text [img]b.png[/img] end");
+
+        Assert.Equal("a.png then kept text  end", text);
+    }
+
+    [Fact]
+    public void Videos_rules_and_html_images_have_a_text_form_or_none()
+    {
+        Assert.Equal("https://www.youtube.com/watch?v=abc123", TextCleaner.ToPlainText("[youtube]abc123[/youtube]"));
+        Assert.Equal("above\n----\nbelow", TextCleaner.ToPlainText("above\n[line]\nbelow"));
+        Assert.Equal("text", TextCleaner.ToPlainText("<img src='x.png'>text"));
+        Assert.Equal("a b", TextCleaner.ToPlainText("a&nbsp;b"));
+    }
+
+    [Fact]
+    public void Thousands_of_unclosed_tags_are_processed_quickly()
+    {
+        var hostile = string.Concat(Enumerable.Repeat("[url=x][img]<a href='y'>[youtube]", 5000));
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        TextCleaner.ToPlainText(hostile);
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
+    }
+
+    [Fact]
     public void Html_tags_are_removed_and_entities_decoded()
     {
         var text = TextCleaner.ToPlainText("<p>Game&#92;Mods &amp; <strong>more</strong></p>");
@@ -76,6 +104,23 @@ public class TextCleanerTests
         var text = TextCleaner.ToPlainText("safe\u001b[31m text\u0007");
 
         Assert.Equal("safe[31m text", text);
+    }
+
+    [Fact]
+    public void Control_characters_written_as_entities_are_removed_too()
+    {
+        // "&#27;" only becomes an escape character once entities are decoded.
+        var text = TextCleaner.ToPlainText("safe&#27;[31m text&#7;");
+
+        Assert.Equal("safe[31m text", text);
+    }
+
+    [Fact]
+    public void A_label_loses_control_characters_and_line_breaks_but_nothing_else()
+    {
+        Assert.Equal("Name[31m fake line x", TextCleaner.Label("Name\u001b[31m\r\nfake line\t  x "));
+        Assert.Equal("<Tag> &amp; [b]bold[/b]", TextCleaner.Label("<Tag> &amp; [b]bold[/b]"));
+        Assert.Equal("", TextCleaner.Label(null));
     }
 
     [Fact]

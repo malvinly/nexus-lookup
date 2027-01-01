@@ -66,9 +66,14 @@ public sealed record SearchRequest
     /// <summary>Returns a cleaned-up copy, or throws <see cref="InvalidInputException"/>.</summary>
     internal SearchRequest Validated()
     {
+        if (Phrases.Any(string.IsNullOrWhiteSpace))
+        {
+            // Dropping it instead would turn "search for this text" into "list everything".
+            throw new InvalidInputException("A phrase was given but is empty. Leave it out or give it some text.");
+        }
+
         var phrases = Phrases
             .Select(p => p.Trim())
-            .Where(p => p.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -87,10 +92,22 @@ public sealed record SearchRequest
         {
             Phrases = phrases,
             GameDomain = Input.GameDomain(GameDomain),
-            Author = Input.Clean(Author),
-            Category = Input.Clean(Category),
-            Tag = Input.Clean(Tag),
+            Author = Input.Optional(Author, "author"),
+            Category = Input.Optional(Category, "category"),
+            Tag = Input.Optional(Tag, "tag"),
         };
+
+        // An enum can hold numbers that are not one of its names (a host can be handed "7" or
+        // "title,description"). Such a value would build a filter with no phrases in it.
+        if (!Enum.IsDefined(Match))
+        {
+            throw new InvalidInputException("match must be one of: both, title, description.");
+        }
+
+        if (Sort is { } sort && !Enum.IsDefined(sort))
+        {
+            throw new InvalidInputException("sort must be one of: relevance, downloads, endorsements, updated, created.");
+        }
 
         if (phrases.Count == 0
             && cleaned.GameDomain is null

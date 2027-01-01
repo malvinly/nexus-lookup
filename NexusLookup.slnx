@@ -4,6 +4,7 @@
     <Project Path="src/NexusLookup.Core/NexusLookup.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/NexusLookup.Cli.Tests/NexusLookup.Cli.Tests.csproj" />
     <Project Path="tests/NexusLookup.Core.Tests/NexusLookup.Core.Tests.csproj" />
   </Folder>
 </Solution>

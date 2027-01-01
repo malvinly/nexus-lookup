@@ -16,6 +16,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Lets the tests run the command line (App) directly. -->
+    <InternalsVisibleTo Include="NexusLookup.Cli.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="3.0.1" />
   </ItemGroup>
 

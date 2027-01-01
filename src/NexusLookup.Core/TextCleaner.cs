@@ -9,7 +9,11 @@ namespace NexusLookup.Core;
 /// </summary>
 internal static class TextCleaner
 {
-    private const RegexOptions Options = RegexOptions.IgnoreCase | RegexOptions.Singleline;
+    // NonBacktracking makes every pattern run in time proportional to the text length.
+    // Descriptions are written by strangers, and with the default engine a description
+    // full of unclosed tags could take very long to process.
+    private const RegexOptions Options =
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.NonBacktracking;
 
     // Tags that are removed while their content is kept. Only known BBCode tags are
     // stripped, so ordinary bracketed text such as "[WIP]" or "[1.4]" survives.
@@ -29,7 +33,9 @@ internal static class TextCleaner
         text = Regex.Replace(text, @"\n?<br\s*/?>", "\n", Options);
 
         // Images have no text form. Remove them before links, so a linked image leaves just the link.
-        text = Regex.Replace(text, @"\[img[^\]]*\].*?\[/img\]", "", Options);
+        // The content may not contain brackets, so an [img] that is never closed cannot swallow
+        // the text up to some later [/img]. Its stray tag is removed further down instead.
+        text = Regex.Replace(text, @"\[img[^\]]*\][^\[\]]*\[/img\]", "", Options);
         text = Regex.Replace(text, @"<img\b[^>]*>", "", Options);
 
         // Links keep both their text and their target: "text (url)".
@@ -37,7 +43,7 @@ internal static class TextCleaner
         text = Regex.Replace(text, @"<a\b[^>]*\bhref=[""']([^""']*)[""'][^>]*>(.*?)</a>", m => Link(m.Groups[2].Value, m.Groups[1].Value), Options);
         text = Regex.Replace(text, @"\[youtube\](.*?)\[/youtube\]", "https://www.youtube.com/watch?v=$1", Options);
 
-        text = Regex.Replace(text, @"\[\*\][ \t]*", "- ");
+        text = Regex.Replace(text, @"\[\*\][ \t]*", "- ", Options);
         text = Regex.Replace(text, @"\[line\]", "----", Options);
 
         text = Regex.Replace(text, $@"\[/?(?:{FormattingTags})(?:=[^\]]*)?\]", "", Options);
@@ -46,17 +52,29 @@ internal static class TextCleaner
         // Decode entities last, so an encoded "&lt;b&gt;" stays visible text instead of being stripped as a tag.
         text = WebUtility.HtmlDecode(text).Replace('\u00A0', ' ');
 
-        // Drop control characters (terminal escape codes, for example) but keep line breaks and tabs.
-        text = string.Concat(text.Where(c => !char.IsControl(c) || c is '\n' or '\t'));
+        text = DropControlCharacters(text);
 
-        text = Regex.Replace(text, @"[ \t]+\n", "\n");
-        text = Regex.Replace(text, @"\n{3,}", "\n\n");
+        text = Regex.Replace(text, @"[ \t]+\n", "\n", Options);
+        text = Regex.Replace(text, @"\n{3,}", "\n\n", Options);
         return text.Trim();
     }
 
     /// <summary>Plain text squeezed onto one line, for summaries and notes shown in lists.</summary>
     public static string ToSingleLine(string? raw) =>
-        Regex.Replace(ToPlainText(raw), @"\s+", " ");
+        Regex.Replace(ToPlainText(raw), @"\s+", " ", Options);
+
+    /// <summary>
+    /// For short fields that are not markup: names, authors, versions, tags, file paths.
+    /// The text is kept as typed, except that control characters are dropped and whitespace
+    /// is squeezed to single spaces. That way a name cannot carry terminal escape codes or
+    /// fake extra output lines with embedded line breaks.
+    /// </summary>
+    public static string Label(string? raw) =>
+        string.IsNullOrEmpty(raw) ? "" : Regex.Replace(DropControlCharacters(raw), @"\s+", " ", Options).Trim();
+
+    /// <summary>Drops control characters (terminal escape codes, for example) but keeps line breaks and tabs.</summary>
+    private static string DropControlCharacters(string text) =>
+        string.Concat(text.Where(c => !char.IsControl(c) || c is '\n' or '\t'));
 
     /// <summary>Cuts text to at most <paramref name="maxChars"/> characters and says whether it had to.</summary>
     public static (string Text, bool Truncated) Truncate(string text, int maxChars)

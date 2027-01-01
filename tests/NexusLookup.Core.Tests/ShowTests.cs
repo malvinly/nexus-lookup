@@ -11,7 +11,7 @@ public class ShowTests
         """
         {"data":{
           "mod":{
-            "uid":"31293131718813","modId":157,"name":"The Master Lockpicker","summary":"Adjusts lockpicking.",
+            "modId":157,"name":"The Master Lockpicker","summary":"Adjusts lockpicking.",
             "description":"[b]Five versions[/b]\n<br />\n<br />[list]\n<br />[*]Main\n<br />[*]Lite\n<br />[/list]",
             "author":"Someone","uploader":{"name":"SomeAccount"},"version":"1.4","status":"published",
             "category":"Gameplay","adultContent":false,
@@ -27,9 +27,9 @@ public class ShowTests
               "modsRequiringThisMod":{"totalCount":41,"nodes":[
                 {"modId":"200","gameId":"7286","modName":"Lockpicker Translation","url":"","notes":"","externalRequirement":false}]}}},
           "modFiles":[
-            {"uid":"1","fileId":555,"name":"Old","version":"1.0","category":"OLD_VERSION","date":1800000000,"sizeInBytes":"1522","uri":"Old-157-1-0.zip","description":"Old one","totalDownloads":15414},
-            {"uid":"2","fileId":600,"name":"Main","version":"1.4","category":"MAIN","date":1741915234,"sizeInBytes":"1479","uri":"Main-157-1-4.zip","description":"Updated:\n<br />1.2 compatible.","totalDownloads":106922},
-            {"uid":"3","fileId":601,"name":"Optional","version":"1.4","category":"OPTIONAL","date":1741915300,"sizeInBytes":null,"uri":"Opt-157-1-4.zip","description":null,"totalDownloads":7}]}}
+            {"fileId":555,"name":"Old","version":"1.0","category":"OLD_VERSION","date":1800000000,"sizeInBytes":"1522","uri":"Old-157-1-0.zip","description":"Old one","totalDownloads":15414},
+            {"fileId":600,"name":"Main","version":"1.4","category":"MAIN","date":1741915234,"sizeInBytes":"1479","uri":"Main-157-1-4.zip","description":"Updated:\n<br />1.2 compatible.","totalDownloads":106922},
+            {"fileId":601,"name":"Optional","version":"1.4","category":"OPTIONAL","date":1741915300,"sizeInBytes":null,"uri":"Opt-157-1-4.zip","description":null,"totalDownloads":7}]}}
         """;
 
     private static Task<ModDetails> Show(FakeHandler handler, ShowRequest? request = null) =>
@@ -48,12 +48,18 @@ public class ShowTests
         Assert.Equal("Kingdom Come: Deliverance II", mod.GameName);
         Assert.Equal(7286, mod.GameId);
         Assert.Equal(157, mod.ModId);
-        Assert.Equal("31293131718813", mod.Uid);
         Assert.Equal("The Master Lockpicker", mod.Name);
+        Assert.Equal("Adjusts lockpicking.", mod.Summary);
         Assert.Equal("Someone", mod.Author);
         Assert.Equal("SomeAccount", mod.Uploader);
+        Assert.Equal("1.4", mod.Version);
+        Assert.Equal("published", mod.Status);
         Assert.Equal("Gameplay", mod.Category);
         Assert.False(mod.AdultContent);
+        Assert.Equal(new DateTimeOffset(2025, 2, 7, 1, 12, 30, TimeSpan.Zero), mod.CreatedAt);
+        Assert.Equal(new DateTimeOffset(2025, 3, 14, 1, 20, 34, TimeSpan.Zero), mod.UpdatedAt);
+        Assert.Equal(253881, mod.Downloads);
+        Assert.Equal(3769, mod.Endorsements);
         Assert.Equal("https://www.nexusmods.com/kingdomcomedeliverance2/mods/157", mod.Url);
         Assert.Equal(["Gameplay", "Patched Table Files (PTF)"], mod.Tags);
         Assert.Equal(["Legacy of the Forge"], mod.DlcRequirements);
@@ -106,7 +112,9 @@ public class ShowTests
             mod.Requirements);
 
         Assert.Equal(41, mod.RequiredByCount);
-        Assert.Equal("Lockpicker Translation", Assert.Single(mod.RequiredBy).Name);
+        Assert.Equal(
+            new ModRequirement("Lockpicker Translation", "https://www.nexusmods.com/kingdomcomedeliverance2/mods/200", null, false),
+            Assert.Single(mod.RequiredBy));
     }
 
     [Fact]
@@ -120,6 +128,9 @@ public class ShowTests
         Assert.Equal([601, 600, 555], mod.Files.Select(f => f.FileId));
 
         var main = mod.Files[1];
+        Assert.Equal("Main", main.Name);
+        Assert.Equal("1.4", main.Version);
+        Assert.Equal(106922, main.Downloads);
         Assert.Equal("MAIN", main.Category);
         Assert.Equal(1479, main.SizeBytes);
         Assert.Equal("Main-157-1-4.zip", main.FileName);

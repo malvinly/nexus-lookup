@@ -30,6 +30,9 @@ public class GamesTests
         var variables = JsonDocument.Parse(Assert.Single(handler.Requests).Body).RootElement.GetProperty("variables");
         Assert.Equal("kingdom come", variables.GetProperty("filter").GetProperty("name")[0].GetProperty("value").GetString());
         Assert.Equal(10, variables.GetProperty("count").GetInt32());
+        Assert.Contains(
+            "games(filter: $filter, sort: $sort, count: $count)",
+            JsonDocument.Parse(handler.Requests[0].Body).RootElement.GetProperty("query").GetString());
     }
 
     [Theory]

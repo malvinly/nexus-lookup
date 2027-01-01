@@ -4,6 +4,10 @@ namespace NexusLookup.Core;
 // API's field names and exist only to be deserialized, then mapped to the public result
 // types. A non-nullable property here means "the API must send this": if it does not,
 // deserialization fails and the caller gets an ApiException (see NexusGraphQlClient).
+//
+// Nullability follows the API's own schema (checked by introspection on 2027-01-01):
+// a property is nullable here exactly where the schema's field is nullable. The schema
+// promises the rest, so a null there really would mean the API changed.
 
 internal sealed record Page<T>(int TotalCount, List<T> Nodes);
 
@@ -38,7 +42,6 @@ internal sealed record GameListNode(int Id, string Name, string DomainName, int?
 internal sealed record ShowData(ModNode Mod, List<FileNode> ModFiles);
 
 internal sealed record ModNode(
-    string Uid,
     int ModId,
     string Name,
     string Summary,
@@ -75,7 +78,6 @@ internal sealed record RequirementNode(
 
 // "Date" is Unix seconds. "SizeInBytes" arrives as a string because it is a BigInt.
 internal sealed record FileNode(
-    string Uid,
     int FileId,
     string Name,
     string Version,

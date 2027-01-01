@@ -37,10 +37,6 @@ public sealed record ModDetails
     public required string GameName { get; init; }
     public required int GameId { get; init; }
     public required int ModId { get; init; }
-
-    /// <summary>The mod's global ID. The REST v3 API uses the same value as its mod id.</summary>
-    public required string Uid { get; init; }
-
     public required string Name { get; init; }
     public required string Summary { get; init; }
     public required string? Author { get; init; }
@@ -84,12 +80,10 @@ public sealed record ModDetails
 /// <param name="External">True when the requirement is not hosted on Nexus Mods.</param>
 public sealed record ModRequirement(string Name, string? Url, string? Notes, bool External);
 
-/// <param name="Uid">The file's global ID, kept for the phase 2 REST commands.</param>
 /// <param name="Category">MAIN, UPDATE, OPTIONAL, MISCELLANEOUS, OLD_VERSION, ARCHIVED or REMOVED.</param>
 /// <param name="FileName">The archive's file name as uploaded.</param>
 public sealed record ModFileInfo(
     int FileId,
-    string Uid,
     string Name,
     string Version,
     string Category,
