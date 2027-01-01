@@ -35,16 +35,16 @@ Find mods whose archives contain a file, by name or by path. Useful for "which m
 nexus-lookup find-file rpg_param --game kingdomcomedeliverance2
 ```
 
-Each `find-file` match is labeled with its upload's category. `MAIN`, `UPDATE`, `OPTIONAL` and `MISCELLANEOUS` are current, so such a match shows that the mod ships the file. `OLD_VERSION`, `ARCHIVED` and `REMOVED` are not: a mod whose only matches are those may no longer ship it. No match proves little, because files packed inside a `.pak` or similar archive are not listed. Never conclude from an empty `find-file` result alone that no mod changes a file.
+Each `find-file` match is labeled with its upload's category. `MAIN`, `UPDATE`, `OPTIONAL` and `MISCELLANEOUS` are current, so such a match shows that the mod ships the file. `OLD_VERSION`, `ARCHIVED` and `REMOVED` are not: a mod with no match in a current upload may no longer ship it. Judge that only when all matches are shown, since a mod's matches can continue on the next page; otherwise check the mod with `show`. No match proves little, because files packed inside a `.pak` or similar archive are not listed. Never conclude from an empty `find-file` result alone that no mod changes a file.
 
 Add `--json` to any command for structured output, and `--help` to see every option.
 
 ## Reading the results
 
 - The first line always states the total number of matches. `0 matches.` with exit code 0 means the search ran and found nothing; it is not a failure. Read any `Note:` lines under the total (`caveats` in JSON) before drawing conclusions: they say what the result does not prove.
-- A nonzero exit code is an error, explained on stderr: 2 invalid input, 3 game or mod not found, 4 rate limited, 1 anything else. On exit code 4, tell the user how long the API asked to wait. Do not retry in a loop.
+- A nonzero exit code is an error, explained on stderr: 2 invalid input, 3 game or mod not found, 4 rate limited, 130 cancelled, 1 any other failure. On exit code 4, tell the user how long the API asked to wait. Do not retry in a loop.
 - A search hit is a candidate, not a confirmation. The words of a phrase can be anywhere in a long description, so read the summary, and run `show` before telling the user that a mod does a specific thing.
-- Do not put `*` in any value. Partial matching is built in, and a `*` is rejected with exit code 2.
+- Do not put `*` in a phrase, file pattern, game name, author, category or tag. Partial matching is built in, and a `*` there is rejected with exit code 2.
 - Results are capped at 80 per call. Use `--offset` for the next page only when the user needs more. Never page through a whole game or the whole catalog.
 - An empty value such as `--phrase ""` is rejected with exit code 2 rather than ignored, so a search never silently becomes "list everything".
 - Adult mods are included and marked `[ADULT]`. Add `--exclude-adult` to leave them out.

@@ -37,11 +37,7 @@ public sealed record FindFileRequest
             throw new InvalidInputException($"The file name or path must be at least {MinPatternLength} characters long.");
         }
 
-        if (pattern.Contains('*'))
-        {
-            throw new InvalidInputException("Remove '*' from the file name or path. Partial matching is already built in.");
-        }
-
+        Input.NoWildcard(pattern, "the file name or path");
         Input.Range(Limit, 1, MaxLimit, "limit");
         Input.Range(Offset, 0, MaxOffset, "offset");
 
@@ -81,6 +77,6 @@ public sealed record ModFileMatches(
 /// <param name="Category">
 /// The upload's category as Nexus names it. MAIN, UPDATE, OPTIONAL and MISCELLANEOUS are
 /// current; OLD_VERSION, ARCHIVED and REMOVED are not. Null when the upload could not be
-/// looked up, so it is not known whether it is current.
+/// looked up, so it is not known whether it is current. The same goes for any other value.
 /// </param>
 public sealed record FileMatch(int FileId, string Path, long SizeBytes, string? Category);

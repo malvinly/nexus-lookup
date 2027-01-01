@@ -42,7 +42,9 @@ internal static class Input
     {
         if (value is not null && value.Contains('*'))
         {
-            throw new InvalidInputException($"Remove '*' from {name}. Partial matching is already built in.");
+            // "Remove it" alone would be wrong advice for "kingdom*deliverance": the value is
+            // matched as one piece of text, and "kingdomdeliverance" is in no name.
+            throw new InvalidInputException($"'*' is not a wildcard in {name}. Partial matching is already built in: give one part of the text, without the '*'.");
         }
     }
 

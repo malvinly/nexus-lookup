@@ -76,7 +76,10 @@ public sealed record ModDetails
     public required int FileCount { get; init; }
 }
 
-/// <param name="Url">Null when the requirement is a mod for another game, whose domain is not known here.</param>
+/// <param name="Url">
+/// Null when no link is known: a mod for another game, whose domain is not known here, or a
+/// requirement from outside Nexus that came without a URL.
+/// </param>
 /// <param name="External">True when the requirement is not hosted on Nexus Mods.</param>
 public sealed record ModRequirement(string Name, string? Url, string? Notes, bool External);
 

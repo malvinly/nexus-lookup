@@ -189,8 +189,7 @@ internal static class TextOutput
         foreach (var requirement in requirements)
         {
             var external = requirement.External ? " (not on Nexus)" : "";
-            var link = requirement.Url ?? (requirement.External ? "(no link given)" : "(mod for another game, no link)");
-            text.AppendLine($"  - {requirement.Name}{external}  {link}");
+            text.AppendLine($"  - {requirement.Name}{external}  {requirement.Url ?? "(no link available)"}");
             if (requirement.Notes is not null)
             {
                 text.AppendLine($"      {requirement.Notes}");

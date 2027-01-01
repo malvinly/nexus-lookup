@@ -311,13 +311,22 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             var old = uploads.Count(u => categories.TryGetValue(u, out var category) && IsOldUpload(category));
             if (old > 0)
             {
-                caveats.Add($"Not current: {old} of the {uploads.Count} uploads shown (marked OLD_VERSION, ARCHIVED or REMOVED). A mod whose only matches are in those may no longer ship the file.");
+                // A mod's matches can be split across pages: its current upload may be on the
+                // page before or after. So the conclusion about a whole mod is only offered
+                // with that warning when this page is not everything.
+                var partial = files.Nodes.Count < files.TotalCount
+                    ? " Not all matches are shown here, so a mod's current upload may be on another page."
+                    : "";
+                caveats.Add($"Not current: {old} of the {uploads.Count} uploads shown (marked OLD_VERSION, ARCHIVED or REMOVED). A mod with no match in a current upload may no longer ship the file.{partial}");
             }
 
-            var unknown = uploads.Count(u => !categories.ContainsKey(u));
+            // "Unknown" also covers a category this code has never seen. The API can change
+            // without warning, and counting a new category as current would be a guess.
+            var unknown = uploads.Count(u =>
+                !categories.TryGetValue(u, out var category) || (!IsOldUpload(category) && !IsCurrentUpload(category)));
             if (unknown > 0)
             {
-                caveats.Add($"Unknown: {unknown} of the {uploads.Count} uploads shown could not be looked up, so it is not known whether they are current.");
+                caveats.Add($"Unknown: {unknown} of the {uploads.Count} uploads shown could not be looked up or have an unfamiliar category, so it is not known whether they are current.");
             }
         }
 
@@ -381,7 +390,8 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             // Without an explicit count the API returns only its default page of 20. Every ID
             // must come back in this one call: a mod or upload cut off by paging would be
             // reported as one that could not be looked up. The caller's limit of 80 files keeps
-            // both lists within the API's cap of 80.
+            // both lists at 80 or fewer, and 80 uploads did come back in one call when checked.
+            // The check after the call catches a cut-off page if the API ever changes.
             ["modCount"] = modIds.Count,
             // An upload's uid is built like a mod's: (gameId << 32) | fileId. Checked live.
             ["uids"] = new JsonArray(uploads
@@ -403,6 +413,14 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             throw new ApiException($"Looking up the matching mods and uploads failed: {ex.Message}", innerException: ex);
         }
 
+        // "totalCount" is how many of the IDs the API found. Fewer rows than that means it cut
+        // the page short, and the missing ones must not pass for hidden mods.
+        if (data.LegacyMods.Nodes.Count < data.LegacyMods.TotalCount
+            || data.ModFilesByUid.Nodes.Count < data.ModFilesByUid.TotalCount)
+        {
+            throw new ApiException("Looking up the matching mods and uploads returned only part of its results. The Nexus Mods API may have changed.");
+        }
+
         // Filled with the indexer rather than ToDictionary, which would throw if the API ever
         // returned the same mod or upload twice.
         var mods = new Dictionary<(int GameId, int ModId), LegacyMod>();
@@ -420,11 +438,14 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         return (mods, categories);
     }
 
-    /// <summary>
-    /// True for the categories Nexus gives an upload that the author has replaced or withdrawn.
-    /// The others (MAIN, UPDATE, OPTIONAL, MISCELLANEOUS) are current.
-    /// </summary>
+    /// <summary>True for the categories Nexus gives an upload that the author has replaced or withdrawn.</summary>
     private static bool IsOldUpload(string category) => category is "OLD_VERSION" or "ARCHIVED" or "REMOVED";
+
+    /// <summary>
+    /// True for the categories of uploads a mod offers today. A category in neither list is
+    /// one this code does not know, and find-file reports it as unknown rather than guess.
+    /// </summary>
+    private static bool IsCurrentUpload(string category) => category is "MAIN" or "UPDATE" or "OPTIONAL" or "MISCELLANEOUS";
 
     private static ModRequirement ToRequirement(RequirementNode requirement, GameNode game)
     {

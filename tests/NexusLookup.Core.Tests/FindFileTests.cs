@@ -52,6 +52,8 @@ public class FindFileTests
         // the old upload, the upload that was not looked up, and the mod that was not.
         Assert.Equal(3, result.Caveats.Count);
         Assert.StartsWith("Not current: 1 of the 3 uploads shown (marked OLD_VERSION, ARCHIVED or REMOVED).", result.Caveats[0]);
+        // 203 files match and 3 are shown, so the note warns that a mod's matches may continue elsewhere.
+        Assert.EndsWith("Not all matches are shown here, so a mod's current upload may be on another page.", result.Caveats[0]);
         Assert.StartsWith("Unknown: 1 of the 3 uploads shown could not be looked up", result.Caveats[1]);
         Assert.StartsWith("1 of the 2 mods listed could not be looked up", result.Caveats[2]);
 
@@ -190,10 +192,74 @@ public class FindFileTests
 
         var result = await Find(handler, new FindFileRequest { Pattern = "a.xml", GameDomain = "kingdomcomedeliverance2" });
 
+        // Everything that matched is shown, so there is no warning about other pages.
         Assert.Equal(
-            "Not current: 1 of the 1 uploads shown (marked OLD_VERSION, ARCHIVED or REMOVED). A mod whose only matches are in those may no longer ship the file.",
+            "Not current: 1 of the 1 uploads shown (marked OLD_VERSION, ARCHIVED or REMOVED). A mod with no match in a current upload may no longer ship the file.",
             Assert.Single(result.Caveats));
         Assert.Equal(category, result.Mods[0].Files[0].Category);
+    }
+
+    [Theory]
+    [InlineData("MAIN")]
+    [InlineData("UPDATE")]
+    [InlineData("OPTIONAL")]
+    [InlineData("MISCELLANEOUS")]
+    public async Task Every_current_category_passes_without_a_caveat(string category)
+    {
+        var result = await FindOneUpload(category);
+
+        Assert.Empty(result.Caveats);
+    }
+
+    [Fact]
+    public async Task A_category_this_tool_does_not_know_is_reported_as_unknown_not_assumed_current()
+    {
+        var result = await FindOneUpload("WITHDRAWN");
+
+        Assert.StartsWith("Unknown: 1 of the 1 uploads shown", Assert.Single(result.Caveats));
+        Assert.Equal("WITHDRAWN", result.Mods[0].Files[0].Category); // still shown as the API named it
+    }
+
+    private static Task<FindFileResult> FindOneUpload(string category)
+    {
+        var oneFile = """{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"}]}}}""";
+        var lookup = """{"data":{"legacyMods":{"totalCount":1,"nodes":[""" + OneMod + """]},"modFilesByUid":{"totalCount":1,"nodes":[{"fileId":1,"category":"CATEGORY","game":{"id":7286}}]}}}"""
+            .Replace("CATEGORY", category);
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(oneFile), FakeHandler.Json(lookup));
+
+        return Find(handler, new FindFileRequest { Pattern = "a.xml", GameDomain = "kingdomcomedeliverance2" });
+    }
+
+    [Fact]
+    public async Task The_same_file_and_mod_ids_in_two_games_are_kept_apart()
+    {
+        // File and mod IDs are numbered per game, so without --game the same numbers can
+        // come back for two games. Here file 9 is current in one and old in the other.
+        var files = """{"data":{"modFileContents":{"totalCount":2,"nodes":[{"gameId":7286,"modId":5,"fileId":9,"filePath":"a.xml","fileSize":"1"},{"gameId":1704,"modId":5,"fileId":9,"filePath":"a.xml","fileSize":"1"}]}}}""";
+        var lookup = """{"data":{"legacyMods":{"totalCount":2,"nodes":[{"modId":5,"name":"In KCD2","author":"A","downloads":1,"adultContent":false,"game":{"id":7286,"domainName":"kingdomcomedeliverance2"}},{"modId":5,"name":"In Skyrim","author":"B","downloads":2,"adultContent":false,"game":{"id":1704,"domainName":"skyrimspecialedition"}}]},"modFilesByUid":{"totalCount":2,"nodes":[{"fileId":9,"category":"MAIN","game":{"id":7286}},{"fileId":9,"category":"OLD_VERSION","game":{"id":1704}}]}}}""";
+        var handler = new FakeHandler(FakeHandler.Json(files), FakeHandler.Json(lookup));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "a.xml" });
+
+        Assert.Equal(["In KCD2", "In Skyrim"], result.Mods.Select(m => m.Name));
+        Assert.Equal(["MAIN", "OLD_VERSION"], result.Mods.Select(m => m.Files[0].Category));
+        Assert.Equal(
+            [((7286L << 32) | 9).ToString(), ((1704L << 32) | 9).ToString()],
+            Variables(handler, 1).GetProperty("uids").EnumerateArray().Select(u => u.GetString()));
+    }
+
+    [Theory]
+    [InlineData("\"legacyMods\":{\"totalCount\":1,", "\"legacyMods\":{\"totalCount\":2,")]
+    [InlineData("\"modFilesByUid\":{\"totalCount\":2,", "\"modFilesByUid\":{\"totalCount\":3,")]
+    public async Task A_lookup_that_returns_fewer_rows_than_it_found_is_an_error_not_hidden_mods(string found, string foundMore)
+    {
+        Assert.Contains(found, Mods);
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(Files), FakeHandler.Json(Mods.Replace(found, foundMore)));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() =>
+            Find(handler, new FindFileRequest { Pattern = "rpg_param", GameDomain = "kingdomcomedeliverance2" }));
+
+        Assert.Contains("only part of its results", ex.Message);
     }
 
     [Fact]

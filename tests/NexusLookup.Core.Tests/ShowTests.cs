@@ -117,18 +117,26 @@ public class ShowTests
         Assert.Equal("Main[0m", mod.Files[1].Name);
     }
 
-    [Fact]
-    public async Task A_requirement_from_outside_nexus_never_gets_a_made_up_nexus_link()
+    [Theory]
+    // From outside Nexus, with a mod ID that looks real: still no Nexus link.
+    [InlineData("\"modId\":\"77\"", "\"externalRequirement\":true", true)]
+    // Marked as hosted on Nexus but with mod ID 0: there is no such page.
+    [InlineData("\"modId\":\"0\"", "\"externalRequirement\":false", false)]
+    public async Task A_requirement_without_a_url_never_gets_a_made_up_nexus_link(string modId, string external, bool isExternal)
     {
-        // The external requirement carries this game's ID and mod ID 0. Without its own URL
-        // it must have no link at all, not a link to "mods/0".
-        var handler = new FakeHandler(
-            FakeHandler.Json(Game),
-            FakeHandler.Json(Mod.Replace("https://example.com/tool", "")));
+        // The third requirement carries this game's ID. Without its own URL it must have no
+        // link at all, not a link to "mods/0" or to an unrelated mod.
+        var row = """{"modId":"0","gameId":"7286","modName":"Some Tool","url":"https://example.com/tool","notes":null,"externalRequirement":true}""";
+        Assert.Contains(row, Mod);
+        var changed = row
+            .Replace("https://example.com/tool", "")
+            .Replace("\"modId\":\"0\"", modId)
+            .Replace("\"externalRequirement\":true", external);
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(Mod.Replace(row, changed)));
 
         var mod = await Show(handler);
 
-        Assert.Equal(new ModRequirement("Some Tool", null, null, true), mod.Requirements[2]);
+        Assert.Equal(new ModRequirement("Some Tool", null, null, isExternal), mod.Requirements[2]);
     }
 
     [Fact]

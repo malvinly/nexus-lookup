@@ -303,6 +303,21 @@ public class CliTests
     }
 
     [Fact]
+    public async Task Find_file_json_carries_each_uploads_category_and_null_when_unknown()
+    {
+        const string files = """{"data":{"modFileContents":{"totalCount":2,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"},{"gameId":7286,"modId":188,"fileId":2,"filePath":"a.xml","fileSize":"1"}]}}}""";
+        const string lookup = """{"data":{"legacyMods":{"totalCount":0,"nodes":[]},"modFilesByUid":{"totalCount":1,"nodes":[{"fileId":1,"category":"MAIN","game":{"id":7286}}]}}}""";
+        var handler = new FakeHandler(FakeHandler.Json(files), FakeHandler.Json(lookup));
+
+        var run = await Run(handler, "find-file", "a.xml", "--json");
+
+        Assert.Equal(0, run.ExitCode);
+        var matches = JsonDocument.Parse(run.Out).RootElement.GetProperty("mods")[0].GetProperty("files");
+        Assert.Equal("MAIN", matches[0].GetProperty("category").GetString());
+        Assert.Equal(JsonValueKind.Null, matches[1].GetProperty("category").ValueKind);
+    }
+
+    [Fact]
     public async Task A_value_starting_with_an_at_sign_is_searched_for_not_read_as_a_file()
     {
         var handler = new FakeHandler(FakeHandler.Json(Mods(0)));

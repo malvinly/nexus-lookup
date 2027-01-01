@@ -136,10 +136,17 @@ public class LiveTests
     public async Task Find_file_returns_named_mods()
     {
         var result = await CreateCatalog().FindFileAsync(
-            new FindFileRequest { Pattern = "rpg_param", GameDomain = Kcd2, Limit = 20 }, CancellationToken.None);
+            new FindFileRequest { Pattern = "rpg_param", GameDomain = Kcd2, Limit = 80 }, CancellationToken.None);
 
         Assert.True(result.TotalFiles > 0);
         Assert.Contains(result.Mods, m => m.Name is not null);
-        Assert.Contains(result.Mods.SelectMany(m => m.Files), f => f.Category is not null);
+
+        // The category lookup: more uploads than the API's default page of 20, nearly all of
+        // them resolved, and at least one old one under a name this tool knows.
+        var files = result.Mods.SelectMany(m => m.Files).ToList();
+        Assert.True(files.Select(f => f.FileId).Distinct().Count() > 20);
+        Assert.True(files.Count(f => f.Category is null) <= files.Count / 10);
+        Assert.Contains(files, f => f.Category is "OLD_VERSION" or "ARCHIVED");
+        Assert.Contains(files, f => f.Category is "MAIN");
     }
 }
