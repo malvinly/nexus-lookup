@@ -76,7 +76,14 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
                 Url: ModUrl(mod.Game.DomainName, mod.ModId)))
             .ToList();
 
-        return new SearchResult(data.Mods.TotalCount, search.Offset, mods);
+        // An empty result is where a reader is most likely to conclude too much.
+        var caveats = new List<string>();
+        if (data.Mods.TotalCount == 0 && search.Phrases.Count > 0)
+        {
+            caveats.Add("No match is not proof that no such mod exists: it only means no title or description contains these words. Try shorter phrases and synonyms, and fewer filters.");
+        }
+
+        return new SearchResult(data.Mods.TotalCount, search.Offset, mods, caveats);
     }
 
     /// <summary>Finds games by name, to learn a game's domain name and numeric ID.</summary>
@@ -275,6 +282,14 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             caveats.Add("All games were searched, so the order of these results means nothing. Give a game to get its newest mods first.");
         }
 
+        // The lookup leaves out mods it cannot return, which is normal for hidden or removed
+        // mods. Those are still listed, by ID, so say what is unknown about them.
+        var notLookedUp = groups.Count(group => !mods.ContainsKey(group.Key));
+        if (notLookedUp > 0)
+        {
+            caveats.Add($"{notLookedUp} of the {groups.Count} mods listed could not be looked up (hidden or removed mods cannot be), so their names and adult status are unknown.");
+        }
+
         return new FindFileResult(files.TotalCount, find.Offset, files.Nodes.Count, matches, caveats);
     }
 
@@ -291,7 +306,10 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         return data.Game ?? throw new NotFoundException($"Game not found: {domain}");
     }
 
-    /// <summary>Looks up names for a set of (game ID, mod ID) pairs. Mods the API does not return are left out.</summary>
+    /// <summary>
+    /// Looks up the mods for a set of (game ID, mod ID) pairs: name, author, downloads, adult
+    /// flag and game domain. Mods the API does not return are left out.
+    /// </summary>
     private async Task<Dictionary<(int GameId, int ModId), LegacyMod>> GetModsByIdAsync(
         IReadOnlyList<(int GameId, int ModId)> ids, CancellationToken cancellationToken)
     {

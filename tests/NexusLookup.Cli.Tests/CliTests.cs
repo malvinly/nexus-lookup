@@ -62,7 +62,10 @@ public class CliTests
         var run = await Run(handler, "search", "--game", "kingdomcomedeliverance2", "--phrase", "nothing");
 
         Assert.Equal(0, run.ExitCode);
-        Assert.Equal("0 matches.", run.Out.Trim());
+        var lines = run.Out.Trim().Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Equal("0 matches.", lines[0]);
+        Assert.StartsWith("Note: No match is not proof that no such mod exists", lines[1]);
+        Assert.Equal(2, lines.Length);
         Assert.Equal("", run.Err);
     }
 
@@ -281,6 +284,48 @@ public class CliTests
         Assert.Equal(0, run.ExitCode);
         Assert.StartsWith("0 matching files.", run.Out);
         Assert.Contains("Note: No match does not prove that no mod changes this file", run.Out);
+    }
+
+    [Fact]
+    public async Task Json_output_carries_the_caveats_too()
+    {
+        var handler = new FakeHandler(FakeHandler.Json("""{"data":{"modFileContents":{"totalCount":0,"nodes":[]}}}"""));
+
+        var run = await Run(handler, "find-file", "nothing.xyz", "--json");
+
+        Assert.Equal(0, run.ExitCode);
+        var caveats = JsonDocument.Parse(run.Out).RootElement.GetProperty("caveats");
+        Assert.Contains(".pak", caveats[0].GetString());
+    }
+
+    [Theory]
+    [InlineData("both", true, true)]
+    [InlineData("title", true, false)]
+    [InlineData("description", false, true)]
+    public async Task Each_match_word_searches_the_fields_it_names(string word, bool title, bool description)
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Mods(0)));
+
+        await Run(handler, "search", "--phrase", "x", "--match", word);
+
+        var phrases = Variables(handler).GetProperty("filter").GetProperty("filter")[0];
+        Assert.Equal(title, phrases.TryGetProperty("nameStemmed", out _));
+        Assert.Equal(description, phrases.TryGetProperty("description", out _));
+    }
+
+    [Theory]
+    [InlineData("relevance", "relevance")]
+    [InlineData("downloads", "downloads")]
+    [InlineData("endorsements", "endorsements")]
+    [InlineData("updated", "updatedAt")]
+    [InlineData("created", "createdAt")]
+    public async Task Each_sort_word_sorts_by_the_field_it_names(string word, string field)
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Mods(0)));
+
+        await Run(handler, "search", "--phrase", "x", "--sort", word);
+
+        Assert.True(Variables(handler).GetProperty("sort")[0].TryGetProperty(field, out _));
     }
 
     [Fact]

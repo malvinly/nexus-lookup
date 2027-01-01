@@ -108,6 +108,19 @@ public class SearchTests
 
         Assert.Equal(0, result.TotalCount);
         Assert.Empty(result.Mods);
+        Assert.Contains("not proof that no such mod exists", Assert.Single(result.Caveats));
+    }
+
+    [Fact]
+    public async Task A_search_that_found_something_has_no_caveats()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(OneMod));
+        var catalog = new NexusCatalog(handler.CreateClient());
+
+        var result = await catalog.SearchAsync(
+            new SearchRequest { GameDomain = "kingdomcomedeliverance2", Phrases = ["lockpicking"] }, CancellationToken.None);
+
+        Assert.Empty(result.Caveats);
     }
 
     [Fact]

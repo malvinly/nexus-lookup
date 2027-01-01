@@ -93,7 +93,7 @@ public class ShowTests
     }
 
     [Fact]
-    public async Task No_text_from_a_mod_page_can_carry_control_characters_or_line_breaks()
+    public async Task Hostile_text_in_names_tags_requirements_and_file_names_is_neutralized()
     {
         // In the JSON below, \u001b is the escape character and \n a line break.
         var hostile = Mod

@@ -47,7 +47,9 @@ public class FindFileTests
         Assert.Equal(203, result.TotalFiles);
         Assert.Equal(3, result.FilesReturned);
         Assert.Equal(2, result.Mods.Count);
-        Assert.Empty(result.Caveats); // a game was given and something matched
+        // A game was given and something matched, so the only caveat is about the mod
+        // that the lookup left out.
+        Assert.StartsWith("1 of the 2 mods listed could not be looked up", Assert.Single(result.Caveats));
 
         var named = result.Mods[0];
         Assert.Equal(188, named.ModId);
@@ -132,14 +134,29 @@ public class FindFileTests
         Assert.Contains("Looking up the matching mods failed", ex.Message);
     }
 
-    [Fact]
-    public async Task An_empty_result_warns_that_it_proves_little()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("kingdomcomedeliverance2")] // the usual existence check, and where the warning matters most
+    public async Task An_empty_result_warns_that_it_proves_little(string? game)
     {
-        var handler = new FakeHandler(FakeHandler.Json(NoFiles));
+        var handler = game is null
+            ? new FakeHandler(FakeHandler.Json(NoFiles))
+            : new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(NoFiles));
 
-        var result = await Find(handler, new FindFileRequest { Pattern = "nothing.xyz" });
+        var result = await Find(handler, new FindFileRequest { Pattern = "nothing.xyz", GameDomain = game });
 
         Assert.Contains(".pak", Assert.Single(result.Caveats));
+    }
+
+    [Fact]
+    public async Task A_fully_looked_up_result_for_one_game_has_no_caveats()
+    {
+        var oneFile = """{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"a.xml","fileSize":"1"}]}}}""";
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(oneFile), FakeHandler.Json(Mods));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "a.xml", GameDomain = "kingdomcomedeliverance2" });
+
+        Assert.Empty(result.Caveats);
     }
 
     [Fact]
@@ -149,7 +166,10 @@ public class FindFileTests
 
         var result = await Find(handler, new FindFileRequest { Pattern = "rpg_param" });
 
-        Assert.Contains("order", Assert.Single(result.Caveats));
+        // Two caveats: the order, and mod 96, which the lookup left out.
+        Assert.Equal(2, result.Caveats.Count);
+        Assert.Contains("order of these results means nothing", result.Caveats[0]);
+        Assert.Contains("could not be looked up", result.Caveats[1]);
     }
 
     [Fact]

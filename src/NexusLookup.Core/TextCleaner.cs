@@ -77,7 +77,13 @@ internal static class TextCleaner
             return "";
         }
 
-        var oneLine = raw.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ');
+        // U+2028 and U+2029 are Unicode's own line and paragraph separators. They are not
+        // control characters, but some readers break lines on them.
+        var oneLine = raw
+            .Replace("\r\n", " ")
+            .Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ')
+            .Replace('\u2028', ' ').Replace('\u2029', ' ');
+
         return string.Concat(oneLine.Where(c => !char.IsControl(c)));
     }
 

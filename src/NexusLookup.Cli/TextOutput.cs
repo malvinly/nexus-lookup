@@ -14,6 +14,7 @@ internal static class TextOutput
     {
         var text = new StringBuilder();
         text.AppendLine(Showing(result.TotalCount, "match", "matches", result.Offset, result.Mods.Count, SearchRequest.MaxOffset));
+        AppendCaveats(text, result.Caveats);
 
         foreach (var mod in result.Mods)
         {
@@ -107,10 +108,7 @@ internal static class TextOutput
             text.AppendLine($"The files shown are in {Number(result.Mods.Count)} mod(s).");
         }
 
-        foreach (var caveat in result.Caveats)
-        {
-            text.AppendLine($"Note: {caveat}");
-        }
+        AppendCaveats(text, result.Caveats);
 
         foreach (var mod in result.Mods)
         {
@@ -174,6 +172,15 @@ internal static class TextOutput
         }
 
         return $"{Number(total)} {noun}, showing {Number(offset + 1)}-{Number(last)}.{more}";
+    }
+
+    /// <summary>Core's warnings about a result, printed right under the total so they are not missed.</summary>
+    private static void AppendCaveats(StringBuilder text, IReadOnlyList<string> caveats)
+    {
+        foreach (var caveat in caveats)
+        {
+            text.AppendLine($"Note: {caveat}");
+        }
     }
 
     private static void AppendRequirements(StringBuilder text, IReadOnlyList<ModRequirement> requirements)

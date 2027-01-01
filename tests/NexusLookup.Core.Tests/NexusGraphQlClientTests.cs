@@ -114,6 +114,8 @@ public class NexusGraphQlClientTests
     public async Task A_redirect_is_an_api_error_when_the_client_does_not_follow_it()
     {
         // The CLI turns automatic redirects off, so a redirect arrives here as a plain 3xx response.
+        // This checks what happens to that response. It does not check the setting itself,
+        // which lives in Program.cs where tests cannot reach it.
         var redirect = FakeHandler.Json("", HttpStatusCode.Found);
         redirect.Headers.Location = new Uri("https://elsewhere.example/graphql");
         var handler = new FakeHandler(redirect);

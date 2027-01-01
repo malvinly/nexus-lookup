@@ -129,7 +129,12 @@ public sealed record SearchRequest
 
 /// <param name="TotalCount">How many mods match in total, which can be more than were returned.</param>
 /// <param name="Offset">How many matches were skipped before the first returned mod.</param>
-public sealed record SearchResult(int TotalCount, int Offset, IReadOnlyList<ModSummary> Mods);
+/// <param name="Caveats">
+/// Plain sentences a reader needs in order not to over-read this result, for example that
+/// an empty result is not proof that no such mod exists.
+/// </param>
+public sealed record SearchResult(
+    int TotalCount, int Offset, IReadOnlyList<ModSummary> Mods, IReadOnlyList<string> Caveats);
 
 public sealed record ModSummary(
     string GameDomain,

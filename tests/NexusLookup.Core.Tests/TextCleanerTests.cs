@@ -119,6 +119,7 @@ public class TextCleanerTests
     public void A_label_loses_control_characters_and_line_breaks_but_nothing_else()
     {
         Assert.Equal("Name[31m fake line x", TextCleaner.Label("Name\u001b[31m\r\nfake line\tx"));
+        Assert.Equal("one two three", TextCleaner.Label("one\u2028two\u2029three")); // Unicode line separators
         Assert.Equal("<Tag> &amp; [b]bold[/b]", TextCleaner.Label("<Tag> &amp; [b]bold[/b]"));
         Assert.Equal("", TextCleaner.Label(null));
     }

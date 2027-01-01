@@ -41,7 +41,7 @@ Add `--json` to any command for structured output, and `--help` to see every opt
 
 ## Reading the results
 
-- The first line always states the total number of matches. `0 matches.` with exit code 0 means the search ran and found nothing; it is not a failure. For `find-file`, read the `Note:` line under an empty result before drawing conclusions.
+- The first line always states the total number of matches. `0 matches.` with exit code 0 means the search ran and found nothing; it is not a failure. Read any `Note:` lines under the total (`caveats` in JSON) before drawing conclusions: they say what the result does not prove.
 - A nonzero exit code is an error, explained on stderr: 2 invalid input, 3 game or mod not found, 4 rate limited, 1 anything else. On exit code 4, tell the user how long the API asked to wait. Do not retry in a loop.
 - Results are capped at 80 per call. Use `--offset` for the next page only when the user needs more. Never page through a whole game or the whole catalog.
 - An empty value such as `--phrase ""` is rejected with exit code 2 rather than ignored, so a search never silently becomes "list everything".

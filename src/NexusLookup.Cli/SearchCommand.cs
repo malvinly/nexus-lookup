@@ -15,15 +15,15 @@ internal static class SearchCommand
         {
             Description = "Game domain name, for example kingdomcomedeliverance2 (find it with the 'games' command). Leave out to search all games.",
         };
-        // --match and --sort are read as text and limited to these exact words. Letting the
-        // library parse them as enums also accepts numbers and comma lists: "both,title" would
-        // quietly become "title".
+        // --match and --sort are read as text, limited to the enum's own names, and only then
+        // turned into the enum. Letting the library parse them as enums directly also accepts
+        // numbers and comma lists: "both,title" would quietly become "title".
         var match = new Option<string>("--match")
         {
             Description = "Where to look for the phrases.",
             DefaultValueFactory = _ => "both",
         };
-        match.AcceptOnlyFromAmong(StringComparer.OrdinalIgnoreCase, "both", "title", "description");
+        match.AcceptOnlyFromAmong(StringComparer.OrdinalIgnoreCase, Words<MatchField>());
         var author = new Option<string?>("--author") { Description = "Part of the author's or uploader's name." };
         var category = new Option<string?>("--category") { Description = "Part of the category name, for example gameplay." };
         var tag = new Option<string?>("--tag") { Description = "Part of a tag name." };
@@ -35,7 +35,7 @@ internal static class SearchCommand
         {
             Description = "Order of the results, highest or newest first. Default: relevance when a phrase is given, otherwise downloads.",
         };
-        sort.AcceptOnlyFromAmong(StringComparer.OrdinalIgnoreCase, "relevance", "downloads", "endorsements", "updated", "created");
+        sort.AcceptOnlyFromAmong(StringComparer.OrdinalIgnoreCase, Words<ModSort>());
         var limit = new Option<int>("--limit")
         {
             Description = $"How many mods to show (1-{SearchRequest.MaxLimit}).",
@@ -71,12 +71,7 @@ internal static class SearchCommand
                 {
                     Phrases = parse.GetValue(phrase) ?? [],
                     GameDomain = parse.GetValue(game),
-                    Match = parse.GetValue(match)?.ToLowerInvariant() switch
-                    {
-                        "title" => MatchField.Title,
-                        "description" => MatchField.Description,
-                        _ => MatchField.Both,
-                    },
+                    Match = Enum.Parse<MatchField>(parse.GetRequiredValue(match), ignoreCase: true),
                     Author = parse.GetValue(author),
                     Category = parse.GetValue(category),
                     Tag = parse.GetValue(tag),
@@ -84,15 +79,7 @@ internal static class SearchCommand
                     CreatedSince = ParseDate(parse.GetValue(createdSince)),
                     MinDownloads = parse.GetValue(minDownloads),
                     MinEndorsements = parse.GetValue(minEndorsements),
-                    Sort = parse.GetValue(sort)?.ToLowerInvariant() switch
-                    {
-                        "relevance" => ModSort.Relevance,
-                        "downloads" => ModSort.Downloads,
-                        "endorsements" => ModSort.Endorsements,
-                        "updated" => ModSort.Updated,
-                        "created" => ModSort.Created,
-                        _ => null,
-                    },
+                    Sort = parse.GetValue(sort) is { } chosen ? Enum.Parse<ModSort>(chosen, ignoreCase: true) : null,
                     Limit = parse.GetValue(limit),
                     Offset = parse.GetValue(offset),
                     ExcludeAdult = parse.GetValue(excludeAdult),
@@ -102,6 +89,10 @@ internal static class SearchCommand
 
         return command;
     }
+
+    /// <summary>The names of an enum in lower case ("both", "title", "description"): the words an option accepts.</summary>
+    private static string[] Words<T>() where T : struct, Enum =>
+        Enum.GetNames<T>().Select(name => name.ToLowerInvariant()).ToArray();
 
     // Dates are parsed by Core so every host reads them the same way. A bad date throws
     // InvalidInputException, which Runner reports like any other invalid input.
