@@ -1,0 +1,182 @@
+using System.Globalization;
+using System.Text;
+using NexusLookup.Core;
+
+namespace NexusLookup.Cli;
+
+/// <summary>
+/// Turns Core's typed results into the compact text printed by default. Every result
+/// starts with a line stating the total, so "nothing matched" is never ambiguous.
+/// </summary>
+internal static class TextOutput
+{
+    public static string Search(SearchResult result)
+    {
+        var text = new StringBuilder();
+        text.AppendLine(Showing(result.TotalCount, "match", "matches", result.Offset, result.Mods.Count));
+
+        foreach (var mod in result.Mods)
+        {
+            text.AppendLine();
+            text.AppendLine($"[{mod.ModId}] {mod.Name}  (v{mod.Version}{By(mod.Author)}){Adult(mod.AdultContent)}");
+            text.AppendLine($"    {Number(mod.Downloads)} downloads, {Number(mod.Endorsements)} endorsements, updated {Date(mod.UpdatedAt)}");
+            if (mod.Summary.Length > 0)
+            {
+                text.AppendLine($"    {mod.Summary}");
+            }
+
+            text.AppendLine($"    {mod.Url}");
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    public static string Mod(ModDetails mod)
+    {
+        var text = new StringBuilder();
+        text.AppendLine($"{mod.Name}{Adult(mod.AdultContent)}");
+        text.AppendLine(mod.Url);
+        text.AppendLine();
+        text.AppendLine($"Game:      {mod.GameName} ({mod.GameDomain})");
+        text.AppendLine($"Mod ID:    {mod.ModId}");
+        text.AppendLine($"Author:    {mod.Author ?? "(not given)"} (uploaded by {mod.Uploader})");
+        text.AppendLine($"Version:   {mod.Version}");
+        text.AppendLine($"Category:  {mod.Category}");
+        text.AppendLine($"Status:    {mod.Status}");
+        text.AppendLine($"Created:   {Date(mod.CreatedAt)}, updated {Date(mod.UpdatedAt)}");
+        text.AppendLine($"Downloads: {Number(mod.Downloads)}, endorsements {Number(mod.Endorsements)}");
+        text.AppendLine($"Tags:      {(mod.Tags.Count > 0 ? string.Join(", ", mod.Tags) : "(none)")}");
+
+        text.AppendLine();
+        text.AppendLine("Summary:");
+        text.AppendLine(mod.Summary);
+
+        text.AppendLine();
+        text.AppendLine("Description:");
+        text.AppendLine(mod.Description);
+        if (mod.DescriptionTruncated)
+        {
+            text.AppendLine($"[Description truncated: showing {Number(mod.Description.Length)} of {Number(mod.DescriptionLength)} characters. Use --max-chars to see more.]");
+        }
+
+        text.AppendLine();
+        text.AppendLine($"Requires{Count(mod.RequirementCount, mod.Requirements.Count)}:");
+        AppendRequirements(text, mod.Requirements);
+        foreach (var dlc in mod.DlcRequirements)
+        {
+            text.AppendLine($"  - DLC: {dlc}");
+        }
+
+        text.AppendLine();
+        text.AppendLine($"Required by{Count(mod.RequiredByCount, mod.RequiredBy.Count)}:");
+        AppendRequirements(text, mod.RequiredBy);
+
+        text.AppendLine();
+        text.AppendLine($"Files{Count(mod.FileCount, mod.Files.Count)}:");
+        foreach (var file in mod.Files)
+        {
+            text.AppendLine($"  [{file.FileId}] {file.Name}  v{file.Version}, {file.Category}, {Date(file.UploadedAt)}, {Size(file.SizeBytes)}, {Number(file.Downloads)} downloads");
+            text.AppendLine($"      {file.FileName}");
+            if (file.Description is not null)
+            {
+                text.AppendLine($"      {file.Description}");
+            }
+        }
+
+        if (mod.Files.Count < mod.FileCount)
+        {
+            text.AppendLine($"  [File list truncated: showing {mod.Files.Count} of {mod.FileCount}. Use --max-files to see more.]");
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    public static string Files(FindFileResult result)
+    {
+        var text = new StringBuilder();
+        text.Append(Showing(result.TotalFiles, "matching file", "matching files", result.Offset, result.FilesReturned));
+        text.AppendLine(result.Mods.Count > 0 ? $" These are in {Number(result.Mods.Count)} mod(s):" : "");
+
+        foreach (var mod in result.Mods)
+        {
+            var details = mod.Name is null
+                ? "(name unavailable; the mod may be hidden or removed)"
+                : $"{mod.Name}  ({By(mod.Author).TrimStart(',', ' ')}, {Number(mod.Downloads ?? 0)} downloads){Adult(mod.AdultContent ?? false)}";
+
+            text.AppendLine();
+            text.AppendLine($"[{mod.ModId}] {details}");
+            text.AppendLine($"    {mod.Url ?? $"game ID {mod.GameId}"}");
+            foreach (var file in mod.Files)
+            {
+                text.AppendLine($"    - {file.Path}  (file {file.FileId}, {Size(file.SizeBytes)})");
+            }
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    public static string Games(GamesResult result)
+    {
+        var text = new StringBuilder();
+        text.AppendLine(Showing(result.TotalCount, "game", "games", 0, result.Games.Count));
+
+        foreach (var game in result.Games)
+        {
+            text.AppendLine();
+            text.AppendLine(game.Name);
+            text.AppendLine($"    domain: {game.DomainName}    id: {game.Id}    mods: {(game.ModCount is { } mods ? Number(mods) : "unknown")}");
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    /// <summary>The first line of every list: the total, and which slice of it follows.</summary>
+    private static string Showing(int total, string singular, string plural, int offset, int shown)
+    {
+        var noun = total == 1 ? singular : plural;
+
+        if (shown == 0)
+        {
+            return total == 0 ? $"0 {plural}." : $"{Number(total)} {noun}, none at offset {Number(offset)}.";
+        }
+
+        var last = offset + shown;
+        var more = last < total ? $" Use --offset {last} for more." : "";
+        return $"{Number(total)} {noun}, showing {Number(offset + 1)}-{Number(last)}.{more}";
+    }
+
+    private static void AppendRequirements(StringBuilder text, IReadOnlyList<ModRequirement> requirements)
+    {
+        foreach (var requirement in requirements)
+        {
+            var external = requirement.External ? " (not on Nexus)" : "";
+            text.AppendLine($"  - {requirement.Name}{external}  {requirement.Url ?? "(mod for another game, no link)"}");
+            if (requirement.Notes is not null)
+            {
+                text.AppendLine($"      {requirement.Notes}");
+            }
+        }
+    }
+
+    /// <summary>" (41, showing 20)" when a list is capped, " (3)" when it is complete.</summary>
+    private static string Count(int total, int shown) =>
+        shown < total ? $" ({Number(total)}, showing {shown})" : $" ({Number(total)})";
+
+    private static string By(string? author) => string.IsNullOrWhiteSpace(author) ? "" : $", by {author}";
+
+    private static string Adult(bool adult) => adult ? "  [ADULT]" : "";
+
+    // Invariant culture, so output looks the same on every machine.
+    private static string Number(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
+
+    private static string Date(DateTimeOffset value) => value.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static string Size(long? bytes) => bytes switch
+    {
+        null => "size unknown",
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.#} KB"),
+        < 1024L * 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024):0.#} MB"),
+        _ => string.Create(CultureInfo.InvariantCulture, $"{bytes / (1024.0 * 1024 * 1024):0.##} GB"),
+    };
+}
