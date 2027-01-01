@@ -32,6 +32,20 @@ public class NexusGraphQlClientTests
     }
 
     [Fact]
+    public async Task The_api_key_is_never_sent_to_graphql()
+    {
+        // The fake network's clients share one set of options, and those have a key.
+        var handler = new FakeHandler(FakeHandler.Json("""{"data":{"hello":"world"}}"""));
+
+        await Query(handler);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.DoesNotContain(request.Headers, h => h.Key.Equals("apikey", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(request.Headers, h => h.Value.Contains("test-key"));
+        Assert.DoesNotContain("test-key", request.Body);
+    }
+
+    [Fact]
     public async Task Returns_the_data_object()
     {
         var handler = new FakeHandler(FakeHandler.Json("""{"data":{"hello":"world"}}"""));

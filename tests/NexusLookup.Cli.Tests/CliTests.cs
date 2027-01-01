@@ -18,7 +18,7 @@ public class CliTests
     private sealed record CliRun(int ExitCode, string Out, string Err);
 
     private static Task<CliRun> Run(FakeHandler handler, params string[] args) =>
-        Run(new NexusCatalog(handler.CreateClient()), args);
+        Run(handler.CreateCatalog(), args);
 
     private static async Task<CliRun> Run(NexusCatalog catalog, params string[] args)
     {
@@ -184,8 +184,12 @@ public class CliTests
         Func<DateTimeOffset>? clock = null) =>
         new(network, stateFile, clock ?? (() => DateTimeOffset.UtcNow), delay ?? Task.Delay);
 
-    private static NexusCatalog Gated(RequestGate gate) =>
-        new(new NexusGraphQlClient(new HttpClient(gate), new NexusClientOptions { ApplicationVersion = "1.2.3" }));
+    private static NexusCatalog Gated(RequestGate gate)
+    {
+        var http = new HttpClient(gate);
+        var options = new NexusClientOptions { ApplicationVersion = "1.2.3", ApiKey = "test-key" };
+        return new NexusCatalog(new NexusGraphQlClient(http, options), new NexusRestClient(http, options));
+    }
 
     private static HttpResponseMessage RateLimitedFor120Seconds()
     {
@@ -325,6 +329,16 @@ public class CliTests
     [InlineData("show", "abc", "--game", "skyrim")]
     [InlineData("find-file", "ab")]
     [InlineData("find-file", "rpg_param", "--game", "")]
+    [InlineData("file-details", "160463")] // --game is required
+    [InlineData("file-details", "abc", "--game", "stardewvalley")]
+    [InlineData("file-details", "0", "--game", "stardewvalley")]
+    [InlineData("file-details", "160463", "--game", "../mods")]
+    [InlineData("deps", "160463")] // --game is required
+    [InlineData("deps", "abc", "--game", "stardewvalley")]
+    [InlineData("deps", "0", "--game", "stardewvalley")]
+    [InlineData("deps", "160463", "--game", "../mods")] // would otherwise change the request's path
+    [InlineData("download-link", "160463")]
+    [InlineData("download-link", "160463", "--game", "stardew valley")]
     [InlineData("nosuchcommand")]
     public async Task Invalid_input_exits_2_with_nothing_on_stdout_and_nothing_sent(params string[] args)
     {
@@ -592,5 +606,272 @@ public class CliTests
 
         Assert.Equal(0, run.ExitCode);
         Assert.EndsWith(hint, run.Out.Split('\n')[0].Trim());
+    }
+
+    [Fact]
+    public async Task Deps_prints_the_total_first_then_each_dependency_with_its_range()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(RestFixtures.Upload()), FakeHandler.Json(RestFixtures.Dependencies()));
+
+        var run = await Run(handler, "deps", "160463", "--game", "stardewvalley");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal("", run.Err);
+        var lines = run.Out.Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Equal("2 dependencies and 1 DLC requirement declared on this upload.", lines[0]);
+        Assert.StartsWith("Note: Only what is declared on this upload is listed.", lines[1]);
+        Assert.Contains("Upload: Content Patcher 2.9.1  (file 160463 in stardewvalley, v2.9.1, MAIN, 2026-03-15, 380.8 KB = 389,967 bytes, security scan: cleared)", lines);
+
+        Assert.Contains("Requires:", lines);
+        Assert.Contains("- [2400] SMAPI - Stardew Modding API", lines);
+        Assert.Contains("https://www.nexusmods.com/stardewvalley/mods/2400", lines);
+        Assert.Contains("file \"SMAPI\": \"SMAPI 4.4.0\" (file 153074, v4.4.0) or any later upload", lines);
+
+        Assert.Contains("Requires one of these 2:", lines);
+        Assert.Contains("- [500] Library A  [ADULT]  [HIDDEN]", lines);
+        Assert.Contains("file \"Lib A\": from \"Lib A 1.0\" (file 9001, v1.0) through \"Lib A 1.4\" (file 9005, v1.4)", lines);
+        // The API sent neither a status nor an adult flag for this mod.
+        Assert.Contains("- [501] Library B  [ADULT UNKNOWN]  [STATUS UNKNOWN]", lines);
+        Assert.Contains(lines, l => l.StartsWith("Note: For 1 of the mods listed the API gave no status"));
+        Assert.Contains("file \"Lib B\": only \"Lib B 2.0\" (file 9100, v2.0)", lines);
+
+        Assert.Contains("Requires one of these DLCs: Expansion One, Expansion Two", lines);
+    }
+
+    [Fact]
+    public async Task Deps_with_nothing_declared_is_a_success_that_says_why_it_proves_little()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(RestFixtures.Upload()), FakeHandler.Json(RestFixtures.NoDependencies));
+
+        var run = await Run(handler, "deps", "160463", "-g", "stardewvalley");
+
+        Assert.Equal(0, run.ExitCode);
+        var lines = run.Out.Trim().Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Equal("0 dependencies and 0 DLC requirements declared on this upload.", lines[0]);
+        Assert.StartsWith("Note: Nothing is declared on this upload. That is not proof that it needs nothing", lines[1]);
+        Assert.StartsWith("Note: The API does not say which mod this upload belongs to", lines[2]);
+        Assert.StartsWith("Upload: Content Patcher 2.9.1", lines[3]);
+        Assert.Equal(4, lines.Length);
+    }
+
+    [Fact]
+    public async Task Deps_json_is_the_typed_result()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(RestFixtures.Upload()), FakeHandler.Json(RestFixtures.Dependencies()));
+
+        var run = await Run(handler, "deps", "160463", "--game", "stardewvalley", "--json");
+
+        Assert.Equal(0, run.ExitCode);
+        var json = JsonDocument.Parse(run.Out).RootElement;
+        Assert.Equal(160463, json.GetProperty("upload").GetProperty("fileId").GetInt32());
+        var option = json.GetProperty("dependencies")[0].GetProperty("anyOf")[0];
+        Assert.Equal(2400, option.GetProperty("modId").GetInt32());
+        Assert.Equal(153074, option.GetProperty("from").GetProperty("fileId").GetInt32());
+        Assert.Equal(JsonValueKind.Null, option.GetProperty("through").ValueKind);
+        Assert.Equal("Expansion One", json.GetProperty("dlcDependencies")[0].GetProperty("anyOf")[0].GetString());
+        Assert.True(json.GetProperty("caveats").GetArrayLength() > 0);
+    }
+
+    [Fact]
+    public async Task Download_link_prints_the_count_first_then_the_notes_the_upload_and_each_link()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(RestFixtures.Upload()), FakeHandler.Json(RestFixtures.TwoLinks()));
+
+        var run = await Run(handler, "download-link", "160463", "--game", "stardewvalley");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal("", run.Err);
+        var lines = run.Out.Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Equal("2 download links, valid until 2027-01-02 01:28 UTC.", lines[0]);
+        Assert.StartsWith("Note: These links are signed for the account the API key belongs to", lines[1]);
+        Assert.StartsWith("Note: Nexus records a download of this file each time links are issued", lines[2]);
+        Assert.StartsWith("Note: The API does not say which mod this upload belongs to", lines[3]);
+        Assert.StartsWith("Upload: Content Patcher 2.9.1  (file 160463 in stardewvalley", lines[4]);
+        Assert.Contains("Nexus Global Content Delivery Network  (cf-files.nexusmods.com)", lines);
+        Assert.Contains("https://cf-files.nexusmods.com/cdn/1303/1915/Content%20Patcher%202.9.1-1915-2-9-1-1773542770.zip" + RestFixtures.Signature, lines);
+        Assert.Contains("Amsterdam (Premium)  (amsterdam-premium.nexus-cdn.com)", lines);
+    }
+
+    [Fact]
+    public async Task Download_link_json_carries_each_links_host_and_the_caveats()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(RestFixtures.Upload()), FakeHandler.Json(RestFixtures.TwoLinks()));
+
+        var run = await Run(handler, "download-link", "160463", "--game", "stardewvalley", "--json");
+
+        Assert.Equal(0, run.ExitCode);
+        var json = JsonDocument.Parse(run.Out).RootElement;
+        var link = json.GetProperty("links")[1];
+        Assert.Equal("Amsterdam (Premium)", link.GetProperty("location").GetString());
+        Assert.Equal("amsterdam-premium.nexus-cdn.com", link.GetProperty("host").GetString());
+        Assert.StartsWith("https://amsterdam-premium.nexus-cdn.com/", link.GetProperty("url").GetString());
+        Assert.Equal(389967, json.GetProperty("upload").GetProperty("sizeBytes").GetInt64());
+        Assert.Equal("2027-01-02T01:28:54+00:00", json.GetProperty("expiresAt").GetString());
+        Assert.Equal(3, json.GetProperty("caveats").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Download_link_with_no_allowed_link_exits_1_and_prints_no_link()
+    {
+        var handler = new FakeHandler(
+            FakeHandler.Json(RestFixtures.Upload()),
+            FakeHandler.Json(RestFixtures.Links(("Elsewhere", "https://downloads.evil.example/a.zip" + RestFixtures.Signature))));
+
+        var run = await Run(handler, "download-link", "160463", "--game", "stardewvalley");
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal("", run.Out);
+        Assert.Contains("https://downloads.evil.example", run.Err);
+        Assert.DoesNotContain("a.zip", run.Err);
+    }
+
+    [Theory]
+    [InlineData("file-details")]
+    [InlineData("deps")]
+    [InlineData("download-link")]
+    public async Task A_command_that_needs_the_key_exits_5_without_one_and_says_how_to_set_it(string command)
+    {
+        var handler = new FakeHandler { ApiKey = null };
+
+        var run = await Run(handler, command, "160463", "--game", "stardewvalley");
+
+        Assert.Equal(5, run.ExitCode);
+        Assert.Equal("", run.Out);
+        var lines = run.Err.Trim().Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Equal("error: This command needs a personal Nexus Mods API key, and none is set.", lines[0]);
+        Assert.StartsWith("Set the NEXUSMODS_API_KEY environment variable", lines[1]);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task A_key_the_api_does_not_accept_exits_5_and_is_not_printed()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(
+            """{"title":"Unauthorized","status":401,"detail":"The key test-key is not valid"}""",
+            HttpStatusCode.Unauthorized));
+
+        var run = await Run(handler, "deps", "160463", "--game", "stardewvalley");
+
+        Assert.Equal(5, run.ExitCode);
+        Assert.Equal("", run.Out);
+        Assert.Contains("did not accept the API key", run.Err);
+        // The API repeated the key in its answer, and the tool must not pass that on.
+        Assert.Contains("The key [API key] is not valid", run.Err);
+        Assert.DoesNotContain("test-key", run.Err);
+    }
+
+    [Fact]
+    public async Task The_commands_that_need_no_key_work_without_one()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Mods(0))) { ApiKey = null };
+
+        var run = await Run(handler, "search", "--phrase", "x");
+
+        Assert.Equal(0, run.ExitCode);
+    }
+
+    [Theory]
+    [InlineData("file-details")]
+    [InlineData("deps")]
+    [InlineData("download-link")]
+    public async Task An_unknown_file_exits_3(string command)
+    {
+        var handler = new FakeHandler(FakeHandler.Json(
+            """{"title":"Not Found","status":404,"detail":"File ID 999 not found for stardewvalley"}""",
+            HttpStatusCode.NotFound));
+
+        var run = await Run(handler, command, "999", "--game", "stardewvalley");
+
+        Assert.Equal(3, run.ExitCode);
+        Assert.Equal("", run.Out);
+        Assert.Equal("error: File ID 999 not found for stardewvalley", run.Err.Trim());
+        Assert.Single(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("deps")]
+    [InlineData("download-link")]
+    public async Task A_rate_limit_partway_through_a_command_that_needs_the_key_exits_4_with_nothing_on_stdout(string command)
+    {
+        var folder = NewStateFolder();
+        var stateFile = Path.Combine(folder, "throttle.json");
+
+        try
+        {
+            // The upload is found, then the second request is rate limited. Through the gate,
+            // as in real use, so the wait between the two requests is the gate's own.
+            var network = new FakeHandler(FakeHandler.Json(RestFixtures.Upload()), RateLimitedFor120Seconds());
+
+            var run = await Run(Gated(Gate(network, stateFile)), command, "160463", "--game", "stardewvalley");
+
+            Assert.Equal(4, run.ExitCode);
+            Assert.Equal("", run.Out); // no half result from the one request that was answered
+            Assert.Contains("Retry after 120 seconds", run.Err);
+            Assert.Equal(2, network.Requests.Count);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_failed_links_request_exits_1_and_warns_against_simply_running_it_again()
+    {
+        var handler = new FakeHandler(
+            FakeHandler.Json(RestFixtures.Upload()), FakeHandler.Json("<html>Bad Gateway</html>", HttpStatusCode.BadGateway));
+
+        var run = await Run(handler, "download-link", "160463", "--game", "stardewvalley");
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal("", run.Out);
+        Assert.Contains("Nexus may have recorded a download for this attempt", run.Err);
+    }
+
+    [Fact]
+    public async Task Json_may_also_be_written_before_the_command()
+    {
+        // The README's permission rules have to allow for this word order.
+        var handler = new FakeHandler(FakeHandler.Json(RestFixtures.Upload()), FakeHandler.Json(RestFixtures.TwoLinks()));
+
+        var run = await Run(handler, "--json", "download-link", "160463", "--game", "stardewvalley");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal(2, JsonDocument.Parse(run.Out).RootElement.GetProperty("links").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task File_details_prints_the_upload_line_then_its_notes()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(RestFixtures.Upload(category: "old_version", scan: "pending")));
+
+        var run = await Run(handler, "file-details", "160463", "--game", "stardewvalley");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal("", run.Err);
+        var lines = run.Out.Trim().Split('\n', StringSplitOptions.TrimEntries);
+        Assert.Equal("Upload: Content Patcher 2.9.1  (file 160463 in stardewvalley, v2.9.1, OLD_VERSION, 2026-03-15, 380.8 KB = 389,967 bytes, security scan: pending)", lines[0]);
+        Assert.Equal(4, lines.Length);
+        Assert.All(lines.Skip(1), l => Assert.StartsWith("Note: ", l));
+        Assert.Contains(lines, l => l.StartsWith("Note: The API does not say which mod this upload belongs to"));
+        Assert.Contains("Note: Nexus's security scan status for this upload is \"pending\", not \"cleared\".", lines);
+        Assert.Contains(lines, l => l.StartsWith("Note: This upload's category is OLD_VERSION"));
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task File_details_json_is_the_typed_result_with_the_exact_size()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(RestFixtures.Upload()));
+
+        var run = await Run(handler, "file-details", "160463", "-g", "stardewvalley", "--json");
+
+        Assert.Equal(0, run.ExitCode);
+        var json = JsonDocument.Parse(run.Out).RootElement;
+        var upload = json.GetProperty("upload");
+        Assert.Equal(160463, upload.GetProperty("fileId").GetInt32());
+        Assert.Equal(389967, upload.GetProperty("sizeBytes").GetInt64());
+        Assert.Equal("cleared", upload.GetProperty("securityScanStatus").GetString());
+        Assert.Equal(1, json.GetProperty("caveats").GetArrayLength());
     }
 }

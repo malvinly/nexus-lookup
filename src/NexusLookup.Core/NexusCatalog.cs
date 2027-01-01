@@ -5,10 +5,11 @@ namespace NexusLookup.Core;
 
 /// <summary>
 /// The operations a host can run against the Nexus Mods catalog. Each one validates its
-/// request, sends one or more GraphQL queries and returns a typed result. Failures are
-/// thrown as <see cref="NexusException"/> subtypes.
+/// request, sends one or more requests and returns a typed result. Failures are thrown as
+/// <see cref="NexusException"/> subtypes. Searching and reading mods use GraphQL and need
+/// no key. The three operations on one upload use REST v3 and need the user's API key.
 /// </summary>
-public sealed class NexusCatalog(NexusGraphQlClient graphQl)
+public sealed class NexusCatalog(NexusGraphQlClient graphQl, NexusRestClient rest)
 {
     // How many requirements "show" asks for. The result carries the real totals, so a cap is visible.
     private const int MaxRequirements = 50;
@@ -400,6 +401,330 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
 
         return new FindFileResult(files.TotalCount, find.Offset, files.Nodes.Count, matches, caveats);
     }
+
+    /// <summary>
+    /// Gets the details of one upload with a single request and no side effect. Needs the API
+    /// key. The skill shows these to the user before it asks whether to download, so this
+    /// must not depend on anything but the upload lookup, and it carries every caveat about
+    /// the upload that <see cref="GetDownloadLinkAsync"/> does.
+    /// </summary>
+    public async Task<FileDetailsResult> GetFileDetailsAsync(FileDetailsRequest request, CancellationToken cancellationToken)
+    {
+        var details = request.Validated();
+
+        var (upload, _) = await GetUploadAsync(details.GameDomain, details.FileId, cancellationToken);
+
+        var caveats = new List<string> { OwnerCaveat(upload) };
+        AddUploadCaveats(caveats, upload, "The mod may offer a newer one.");
+
+        return new FileDetailsResult(upload, caveats);
+    }
+
+    /// <summary>Gets the dependencies one upload declares. Needs the API key.</summary>
+    public async Task<FileDependenciesResult> GetFileDependenciesAsync(
+        FileDependenciesRequest request, CancellationToken cancellationToken)
+    {
+        var deps = request.Validated();
+
+        var (upload, id) = await GetUploadAsync(deps.GameDomain, deps.FileId, cancellationToken);
+
+        var data = await SecondRequestAsync(
+            () => rest.GetAsync<RestDependencies>(["mod-file-versions", id, "dependencies"], cancellationToken),
+            "Reading the upload's dependencies");
+
+        // A dependency with nothing that satisfies it says that something is needed but not
+        // what. That is reported as a changed API, not as a result.
+        if (Whole(data.DependencyDefinitions).Any(d => Whole(d.Ranges).Count == 0)
+            || Whole(data.DlcDependencyDefinitions).Any(d => Whole(d.DlcTargets).Count == 0))
+        {
+            throw new ApiException("The Nexus Mods API returned a dependency with nothing that satisfies it. The API may have changed.");
+        }
+
+        var dependencies = data.DependencyDefinitions
+            .Select(definition => new FileDependency(definition.Ranges.Select(ToOption).ToList()))
+            .ToList();
+        var dlc = data.DlcDependencyDefinitions
+            .Select(definition => new DlcDependency(definition.DlcTargets.Select(t => TextCleaner.Label(t.Name)).ToList()))
+            .ToList();
+
+        var caveats = new List<string>();
+        if (dependencies.Count == 0 && dlc.Count == 0)
+        {
+            // Checked live: uploads whose own description names what they need (SMAPI, F4SE)
+            // declared nothing here. An empty list must not read as "needs nothing".
+            caveats.Add("Nothing is declared on this upload. That is not proof that it needs nothing: this data exists only where someone filled it in, and many uploads have none. Check the mod's requirements and description with show.");
+        }
+        else
+        {
+            caveats.Add("Only what is declared on this upload is listed. The mod page's own requirements (see show) can name more, and a tool that is not hosted on Nexus cannot be declared here at all.");
+        }
+
+        caveats.Add(OwnerCaveat(upload));
+        AddUploadCaveats(caveats, upload, "The mod's current upload may declare something else.");
+
+        // One mod can be named by several options, so mods are counted, not options.
+        int Mods(Func<DependencyOption, bool> where) => dependencies
+            .SelectMany(d => d.AnyOf)
+            .Where(where)
+            .Select(o => (o.GameDomain, o.ModId))
+            .Distinct()
+            .Count();
+
+        var unavailable = Mods(o => o.Status is not null && ModStatus.IsUnavailable(o.Status));
+        if (unavailable > 0)
+        {
+            caveats.Add($"{unavailable} of the mods listed cannot be downloaded from Nexus: the status shown with each says why.");
+        }
+
+        // As in find-file, a status this code does not know is not called available. Neither
+        // is a missing one: the API does not promise a status for these mods.
+        var unknownStatus = Mods(o => o.Status is null || (o.Status != ModStatus.Published && !ModStatus.IsUnavailable(o.Status)));
+        if (unknownStatus > 0)
+        {
+            caveats.Add($"For {unknownStatus} of the mods listed the API gave no status, or one this tool does not know, so it is not known whether they can be downloaded.");
+        }
+
+        return new FileDependenciesResult(upload, dependencies, dlc, caveats);
+    }
+
+    /// <summary>
+    /// Gets download links for one upload. Needs the API key. Nexus records a download each
+    /// time links are issued, so this is not for looking a file up: use the other operations.
+    /// </summary>
+    public async Task<DownloadLinkResult> GetDownloadLinkAsync(
+        DownloadLinkRequest request, CancellationToken cancellationToken)
+    {
+        var download = request.Validated();
+
+        // The upload is read first, for two reasons. The result then says what the links are
+        // for (name, size, scan status), which a caller needs before downloading anything. And
+        // when the file does not exist, the links are never asked for.
+        var (upload, _) = await GetUploadAsync(download.GameDomain, download.FileId, cancellationToken);
+
+        // Once this request is sent, Nexus may have recorded the download even when the
+        // command then fails. The error says so, because a caller that just runs the command
+        // again would record one more each time.
+        const string mayBeRecorded = " Nexus may have recorded a download for this attempt: do not run the command again just to retry.";
+
+        RestDownloadLinks data;
+        try
+        {
+            data = Unwrap(await SecondRequestAsync(
+                () => rest.GetAsync<RestData<RestDownloadLinks>>(
+                    ["games", download.GameDomain, "mod-file-versions", Text(download.FileId), "download-link"],
+                    cancellationToken),
+                "Asking for the download links"));
+            Whole(data.Links);
+        }
+        catch (ApiException ex)
+        {
+            throw new ApiException(ex.Message + mayBeRecorded, ex.StatusCode, ex);
+        }
+
+        var links = new List<DownloadLink>();
+        var refused = new List<string>();
+        foreach (var link in data.Links)
+        {
+            if (!Uri.TryCreate(link.Url, UriKind.Absolute, out var address))
+            {
+                refused.Add("(not a web address)");
+            }
+            else if (DownloadHosts.PlainHost(address) is not { } host)
+            {
+                // Nothing of such a name is printed: see PlainHost.
+                refused.Add("(a host name that is not made of letters, digits, '-' and '.')");
+            }
+            else if (!DownloadHosts.IsAllowed(address))
+            {
+                // The plain form has only letters, digits, '-' and '.', so it is safe to print.
+                refused.Add($"{address.Scheme}://{host}{(address.IsDefaultPort ? "" : $":{Text(address.Port)}")}");
+            }
+            else if (address.Fragment.Length > 0 || address.Query.LastIndexOf('?') > 0)
+            {
+                // The API sends the file name as it is. A '#' in one starts a fragment, so the
+                // rest of the path and the signature would never be sent. A '?' in one ends the
+                // path early, which shows as a second '?' in the query.
+                refused.Add("(a link cut short by a '#' or '?' in the file name)");
+            }
+            else
+            {
+                links.Add(new DownloadLink(TextCleaner.Label(link.Name), host, Escaped(address, host)));
+            }
+        }
+
+        var allowed = $"https on {DownloadHosts.NexusFiles} or on a host under {DownloadHosts.CdnDomain}";
+
+        if (links.Count == 0)
+        {
+            throw new ApiException((data.Links.Count == 0
+                ? "The Nexus Mods API returned no download links for this file."
+                : $"The Nexus Mods API returned {data.Links.Count} download link(s), but none can be passed on: a link must be {allowed}, and whole. They were: {string.Join(", ", refused.Distinct())}.")
+                + mayBeRecorded);
+        }
+
+        var caveats = new List<string>
+        {
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"These links are signed for the account the API key belongs to and work until {data.ExpiresAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC. Do not share or store them."),
+            "Nexus records a download of this file each time links are issued, whether or not the file is then downloaded.",
+            OwnerCaveat(upload),
+        };
+
+        AddUploadCaveats(caveats, upload, "The mod may offer a newer one.");
+
+        if (refused.Count > 0)
+        {
+            caveats.Add($"{refused.Count} more link(s) from the API were left out: a link must be {allowed}, and whole. They were: {string.Join(", ", refused.Distinct())}.");
+        }
+
+        return new DownloadLinkResult(upload, links, data.ExpiresAt, caveats);
+    }
+
+    /// <summary>
+    /// Reads one upload by the file ID shown on the site. Returns it with the ID the other
+    /// v3 endpoints want, which is (gameId &lt;&lt; 32) | fileId.
+    /// </summary>
+    private async Task<(UploadInfo Upload, string Id)> GetUploadAsync(
+        string gameDomain, int fileId, CancellationToken cancellationToken)
+    {
+        var upload = Unwrap(await rest.GetAsync<RestData<RestUpload>>(
+            ["games", gameDomain, "mod-file-versions", Text(fileId)], cancellationToken));
+
+        // The ID goes into the path of the request that follows, which carries the API key.
+        if (!ulong.TryParse(upload.Id, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+        {
+            throw new ApiException("The Nexus Mods API response did not have the expected shape (the API may have changed): the upload's ID is not a number.");
+        }
+
+        if (upload.GameScopedId != fileId)
+        {
+            throw new ApiException($"The Nexus Mods API answered with file {Text(upload.GameScopedId)} when asked for file {Text(fileId)}.");
+        }
+
+        var info = new UploadInfo(
+            GameDomain: gameDomain,
+            FileId: upload.GameScopedId,
+            Name: TextCleaner.Label(upload.Name),
+            Version: TextCleaner.Label(upload.Version),
+            // v3 writes categories in lower case ("old_version") and GraphQL in upper case.
+            // Upper case here, so every command of the tool uses the same words.
+            Category: TextCleaner.Label(upload.Category).ToUpperInvariant(),
+            UploadedAt: upload.UploadedAt,
+            SizeBytes: upload.SizeInBytes,
+            SecurityScanStatus: TextCleaner.Label(upload.SecurityScanStatus));
+
+        return (info, upload.Id);
+    }
+
+    /// <summary>
+    /// Runs the request that follows the upload lookup. That lookup has just found the file,
+    /// so a "not found" here is the API contradicting itself, and must not reach the caller
+    /// as "this file does not exist".
+    /// </summary>
+    private static async Task<T> SecondRequestAsync<T>(Func<Task<T>> send, string what)
+    {
+        try
+        {
+            return await send();
+        }
+        catch (NotFoundException ex)
+        {
+            throw new ApiException($"{what} failed although the upload exists: {ex.Message}", innerException: ex);
+        }
+    }
+
+    /// <summary>
+    /// The serializer checks that a property is not null where its type says so, but it cannot
+    /// do that for the content of a generic wrapper or for the entries of a list. These two do,
+    /// so a null there is the same clean error as any other unexpected shape and not a crash.
+    /// </summary>
+    private static T Unwrap<T>(RestData<T> response) => response.Data ?? throw NullInResponse();
+
+    private static List<T> Whole<T>(List<T> list) => list.Any(item => item is null) ? throw NullInResponse() : list;
+
+    private static ApiException NullInResponse() =>
+        new("The Nexus Mods API response did not have the expected shape (the API may have changed): a value that must be there was null.");
+
+    /// <summary>
+    /// What a caller must know about the upload itself before acting on it. All three
+    /// commands add these: the skill asks the user for approval on what file-details printed.
+    /// </summary>
+    private static void AddUploadCaveats(List<string> caveats, UploadInfo upload, string consequence)
+    {
+        if (upload.SecurityScanStatus != "cleared")
+        {
+            caveats.Add($"Nexus's security scan status for this upload is \"{upload.SecurityScanStatus}\", not \"cleared\".");
+        }
+
+        if (IsOldUpload(upload.Category))
+        {
+            caveats.Add($"This upload's category is {upload.Category}: its author has replaced or withdrawn it. {consequence}");
+        }
+        else if (!IsCurrentUpload(upload.Category))
+        {
+            // "UNKNOWN" is a category the API itself has, and a new one can appear without
+            // warning. As in find-file, neither is counted as current.
+            caveats.Add($"This upload's category is {upload.Category}, which does not say whether the mod still offers it.");
+        }
+    }
+
+    /// <summary>
+    /// The upload was chosen by its file ID alone, and the API does not say which mod it
+    /// belongs to. A mod ID typed where a file ID belongs can name a real upload of another
+    /// mod, and the result would look just as valid.
+    /// </summary>
+    private static string OwnerCaveat(UploadInfo upload) =>
+        $"The API does not say which mod this upload belongs to: the file ID alone chose it. Make sure show lists file {Text(upload.FileId)} for the mod you mean.";
+
+    /// <summary>
+    /// The link as the same address in a form that is safe inside single quotes on a command
+    /// line. The API sends the file name as its author wrote it, spaces included, and that is
+    /// text from a stranger: a "$(...)", a backtick or a quote in it must not reach a shell as
+    /// it is. So every character of the path that is not a letter, a digit or one of "-._~" is
+    /// percent-encoded, and so is any character of the query that a signed link does not use.
+    /// The '&' between the query's values stays, which is why the link still needs its quotes.
+    /// One real download used a link in this form. Its file name had only spaces to encode, so
+    /// whether the download hosts take an encoded parenthesis the same way is not verified.
+    /// A "%41" in the path comes out as "A", which is the same address. Should the API ever
+    /// send a file name's own '%' unencoded, its link is already ambiguous before it gets
+    /// here; refusing every '%' instead would refuse all links once the API encodes spaces.
+    /// </summary>
+    private static string Escaped(Uri address, string host)
+    {
+        var path = string.Join('/', address.AbsolutePath
+            .Split('/')
+            .Select(segment => Uri.EscapeDataString(Uri.UnescapeDataString(segment))));
+
+        var query = string.Concat(address.Query.Select(c =>
+            char.IsAsciiLetterOrDigit(c) || c is '?' or '=' or '&' or '%' or '+' or '-' or '.' or '_' or '~'
+                ? c.ToString()
+                : Uri.EscapeDataString(c.ToString())));
+
+        return $"https://{host}{path}{query}";
+    }
+
+    private static DependencyOption ToOption(RestDependencyRange range)
+    {
+        var mod = range.TargetModFile.Mod;
+        var domain = TextCleaner.Label(mod.Game.DomainName);
+
+        return new DependencyOption(
+            ModName: TextCleaner.Label(mod.Name),
+            ModId: mod.GameScopedId,
+            GameDomain: domain,
+            ModUrl: ModUrl(domain, mod.GameScopedId),
+            Status: mod.Status is null ? null : TextCleaner.Label(mod.Status),
+            AdultContent: mod.AdultContent,
+            FileName: TextCleaner.Label(range.TargetModFile.Name),
+            From: ToRef(range.MinVersion),
+            Through: range.MaxVersion is null ? null : ToRef(range.MaxVersion));
+    }
+
+    private static UploadRef ToRef(RestUpload upload) =>
+        new(upload.GameScopedId, TextCleaner.Label(upload.Name), TextCleaner.Label(upload.Version));
+
+    private static string Text(int number) => number.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>Resolves a game domain to the game, or throws <see cref="NotFoundException"/>.</summary>
     private async Task<GameNode> GetGameAsync(string domain, CancellationToken cancellationToken)

@@ -35,6 +35,23 @@ internal static class Input
     public static string? GameDomain(string? value) => Optional(value, "game")?.ToLowerInvariant();
 
     /// <summary>
+    /// A required game domain that becomes part of a REST URL path. Only the characters seen
+    /// in domain names are accepted, so a value can never reach a different path.
+    /// </summary>
+    public static string GameDomainInPath(string? value)
+    {
+        var game = GameDomain(value)
+            ?? throw new InvalidInputException("A game is required, for example kingdomcomedeliverance2.");
+
+        if (!game.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+        {
+            throw new InvalidInputException("A game domain name has only letters, digits, '-' and '_'. Find the right one with the games command.");
+        }
+
+        return game;
+    }
+
+    /// <summary>
     /// The API adds wildcards to these values itself and would search for a typed '*' as
     /// literal text, which finds nothing. Checked live: games "skyrim*" gave 0, "skyrim" gave 4.
     /// </summary>

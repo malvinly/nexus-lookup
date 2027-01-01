@@ -24,11 +24,20 @@ public class LiveTests
 {
     private const string Kcd2 = "kingdomcomedeliverance2";
 
-    private static NexusCatalog CreateCatalog() =>
-        new(new NexusGraphQlClient(
-            // Redirects off, as NexusGraphQlClient asks of every host.
-            new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) },
-            new NexusClientOptions { ApplicationVersion = "0.0.0-tests" }));
+    private static NexusCatalog CreateCatalog()
+    {
+        // Redirects off, as both clients ask of every host.
+        var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
+
+        // The key is only needed by the test of deps, which fails with a clear message without it.
+        var options = new NexusClientOptions
+        {
+            ApplicationVersion = "0.0.0-tests",
+            ApiKey = Environment.GetEnvironmentVariable("NEXUSMODS_API_KEY"),
+        };
+
+        return new NexusCatalog(new NexusGraphQlClient(http, options), new NexusRestClient(http, options));
+    }
 
     [LiveFact]
     public async Task Title_or_description_finds_far_more_than_title_alone()
@@ -228,5 +237,29 @@ public class LiveTests
         Assert.Equal(12631, oldest.Mods[0].ModId);
         Assert.Equal("LooksMenu", oldest.Mods[0].Name);
         Assert.Equal("published", oldest.Mods[0].Status);
+    }
+
+    [LiveFact]
+    public async Task Deps_reads_a_declared_dependency_and_says_so_when_an_upload_declares_none()
+    {
+        // The only live test that needs an API key, in NEXUSMODS_API_KEY. Without one it fails
+        // with ApiKeyException. There is none for download-link on purpose: every call to it
+        // records a download on a mod.
+        var catalog = CreateCatalog();
+
+        // On 2027-01-01, Content Patcher 2.9.1 declared SMAPI (mod 2400) from the upload "SMAPI 4.4.0".
+        var declared = await catalog.GetFileDependenciesAsync(
+            new FileDependenciesRequest { GameDomain = "stardewvalley", FileId = 160463 }, CancellationToken.None);
+
+        Assert.Equal("Content Patcher 2.9.1", declared.Upload.Name);
+        Assert.Contains(declared.Dependencies, d => d.AnyOf.Any(o => o.ModId == 2400 && o.GameDomain == "stardewvalley"));
+
+        // Content Patcher 2.9.0 declared nothing, although its description names SMAPI.
+        var none = await catalog.GetFileDependenciesAsync(
+            new FileDependenciesRequest { GameDomain = "stardewvalley", FileId = 153187 }, CancellationToken.None);
+
+        Assert.Equal("OLD_VERSION", none.Upload.Category);
+        Assert.Empty(none.Dependencies);
+        Assert.Contains(none.Caveats, c => c.StartsWith("Nothing is declared on this upload."));
     }
 }

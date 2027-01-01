@@ -9,9 +9,8 @@ Console.OutputEncoding = Encoding.UTF8;
 // The version from Directory.Build.props, sent to the API in the request headers.
 var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
-// Redirects are not followed, so a request can never end up at a host other than the one
-// it was sent to. A redirect response is reported as an API error instead.
-var network = new HttpClientHandler { AllowAutoRedirect = false };
+// Redirects are not followed: see App.CreateNetwork.
+var network = App.CreateNetwork();
 
 // Every request passes through the gate, which keeps all copies of this tool together under
 // the API's rate limit. Its state file is in the user's profile folder and not under AppData:
@@ -28,7 +27,10 @@ using var http = new HttpClient(gate)
     Timeout = TimeSpan.FromSeconds(30) + gate.LongestDelay,
 };
 
-var catalog = new NexusCatalog(
-    new NexusGraphQlClient(http, new NexusClientOptions { ApplicationVersion = version }));
+// The personal API key, which only file-details, deps and download-link need. It goes to Core in the
+// options and is never printed.
+var options = App.CreateOptions(version, Environment.GetEnvironmentVariable(Runner.ApiKeyVariable));
+
+var catalog = new NexusCatalog(new NexusGraphQlClient(http, options), new NexusRestClient(http, options));
 
 return await App.RunAsync(args, catalog);

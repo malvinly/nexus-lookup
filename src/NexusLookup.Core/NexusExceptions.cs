@@ -10,8 +10,14 @@ public abstract class NexusException(string message, Exception? innerException =
 /// <summary>The request was rejected by Core's own validation, before anything was sent.</summary>
 public sealed class InvalidInputException(string message) : NexusException(message);
 
-/// <summary>The API said the game or mod does not exist.</summary>
+/// <summary>The API said the game, mod or file does not exist.</summary>
 public sealed class NotFoundException(string message) : NexusException(message);
+
+/// <summary>
+/// An operation that needs the user's personal API key was run without one, or the API did
+/// not accept the key. The message never contains the key. The host adds how to set it.
+/// </summary>
+public sealed class ApiKeyException(string message) : NexusException(message);
 
 /// <summary>The API answered HTTP 429. Core never retries; the host decides what to do.</summary>
 public sealed class RateLimitedException(TimeSpan? retryAfter) : NexusException(

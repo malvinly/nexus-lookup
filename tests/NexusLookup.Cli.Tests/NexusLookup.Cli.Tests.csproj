@@ -21,6 +21,7 @@
   <ItemGroup>
     <!-- The fake network handler is shared with the Core tests rather than copied. -->
     <Compile Include="..\NexusLookup.Core.Tests\FakeHandler.cs" Link="FakeHandler.cs" />
+    <Compile Include="..\NexusLookup.Core.Tests\RestFixtures.cs" Link="RestFixtures.cs" />
   </ItemGroup>
 
 </Project>

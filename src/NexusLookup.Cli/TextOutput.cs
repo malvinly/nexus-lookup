@@ -144,6 +144,88 @@ internal static class TextOutput
         return text.ToString().TrimEnd();
     }
 
+    public static string FileDetails(FileDetailsResult result)
+    {
+        var text = new StringBuilder();
+        text.AppendLine(Upload(result.Upload));
+        AppendCaveats(text, result.Caveats);
+
+        return text.ToString().TrimEnd();
+    }
+
+    public static string Dependencies(FileDependenciesResult result)
+    {
+        var mods = result.Dependencies.Count;
+        var dlc = result.DlcDependencies.Count;
+
+        var text = new StringBuilder();
+        text.AppendLine($"{Number(mods)} {(mods == 1 ? "dependency" : "dependencies")} and {Number(dlc)} DLC {(dlc == 1 ? "requirement" : "requirements")} declared on this upload.");
+        AppendCaveats(text, result.Caveats);
+        text.AppendLine(Upload(result.Upload));
+
+        foreach (var dependency in result.Dependencies)
+        {
+            text.AppendLine();
+            text.AppendLine(dependency.AnyOf.Count == 1 ? "Requires:" : $"Requires one of these {dependency.AnyOf.Count}:");
+            foreach (var option in dependency.AnyOf)
+            {
+                // The API does not promise an adult flag or a status for these mods. A missing
+                // one is marked as unknown, so it cannot pass for "not adult" or "published".
+                var adult = option.AdultContent is { } flag ? Adult(flag) : "  [ADULT UNKNOWN]";
+                text.AppendLine($"  - [{option.ModId}] {option.ModName}{adult}{NotPublished(option.Status ?? "")}");
+                text.AppendLine($"      {option.ModUrl}");
+                text.AppendLine($"      file \"{option.FileName}\": {Range(option)}");
+            }
+        }
+
+        foreach (var requirement in result.DlcDependencies)
+        {
+            text.AppendLine();
+            text.AppendLine(requirement.AnyOf.Count == 1
+                ? $"Requires DLC: {requirement.AnyOf[0]}"
+                : $"Requires one of these DLCs: {string.Join(", ", requirement.AnyOf)}");
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    public static string DownloadLinks(DownloadLinkResult result)
+    {
+        var text = new StringBuilder();
+        text.AppendLine($"{Number(result.Links.Count)} download {(result.Links.Count == 1 ? "link" : "links")}, valid until {result.ExpiresAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC.");
+        AppendCaveats(text, result.Caveats);
+        text.AppendLine(Upload(result.Upload));
+
+        foreach (var link in result.Links)
+        {
+            text.AppendLine();
+            text.AppendLine($"{link.Location}  ({link.Host})");
+            text.AppendLine($"    {link.Url}");
+        }
+
+        return text.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// The size is also given in exact bytes: a caller that downloads the file compares
+    /// that number with what arrived.
+    /// </summary>
+    private static string Upload(UploadInfo upload) =>
+        $"Upload: {upload.Name}  (file {upload.FileId} in {upload.GameDomain}, v{upload.Version}, {upload.Category}, {Date(upload.UploadedAt)}, {Size(upload.SizeBytes)} = {Number(upload.SizeBytes)} bytes, security scan: {upload.SecurityScanStatus})";
+
+    /// <summary>Which uploads of the other mod's file are accepted, in words.</summary>
+    private static string Range(DependencyOption option)
+    {
+        static string Name(UploadRef upload) => $"\"{upload.Name}\" (file {upload.FileId}, v{upload.Version})";
+
+        return option.Through switch
+        {
+            null => $"{Name(option.From)} or any later upload",
+            { } through when through.FileId == option.From.FileId => $"only {Name(option.From)}",
+            { } through => $"from {Name(option.From)} through {Name(through)}",
+        };
+    }
+
     /// <summary>
     /// The first line of every list: the total, and which slice of it follows. When more
     /// remain, it says how to get them, and only suggests something the command accepts:

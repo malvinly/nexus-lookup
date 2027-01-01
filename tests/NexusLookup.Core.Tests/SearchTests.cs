@@ -18,7 +18,7 @@ public class SearchTests
     public async Task Maps_the_response_to_a_typed_result()
     {
         var handler = new FakeHandler(FakeHandler.Json(OneMod));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         var result = await catalog.SearchAsync(
             new SearchRequest { GameDomain = "kingdomcomedeliverance2", Phrases = ["lockpicking"], Offset = 20 },
@@ -43,7 +43,7 @@ public class SearchTests
     public async Task Sends_filter_sort_paging_and_a_game_check()
     {
         var handler = new FakeHandler(FakeHandler.Json(OneMod));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         await catalog.SearchAsync(
             new SearchRequest { GameDomain = " KingdomComeDeliverance2 ", Phrases = ["lockpicking"], Limit = 5, Offset = 10 },
@@ -74,7 +74,7 @@ public class SearchTests
               "version":"1\r\n2","updatedAt":"2025-03-14T01:20:34Z","downloads":1,"endorsements":1,
               "adultContent":null,"game":{"domainName":"skyrim"}}]}}}
             """));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         var result = await catalog.SearchAsync(new SearchRequest { Phrases = ["x"] }, CancellationToken.None);
 
@@ -89,7 +89,7 @@ public class SearchTests
     public async Task Searching_all_games_sends_no_game_check()
     {
         var handler = new FakeHandler(FakeHandler.Json(NoMods));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         await catalog.SearchAsync(new SearchRequest { Phrases = ["lockpicking"] }, CancellationToken.None);
 
@@ -102,7 +102,7 @@ public class SearchTests
     public async Task Zero_matches_is_a_result_not_an_error()
     {
         var handler = new FakeHandler(FakeHandler.Json(NoMods));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         var result = await catalog.SearchAsync(new SearchRequest { Phrases = ["nothing"] }, CancellationToken.None);
 
@@ -123,7 +123,7 @@ public class SearchTests
     public async Task The_empty_search_caveat_only_claims_what_is_true_of_every_search(SearchRequest request)
     {
         var handler = new FakeHandler(FakeHandler.Json(NoMods));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         var result = await catalog.SearchAsync(request, CancellationToken.None);
 
@@ -138,7 +138,7 @@ public class SearchTests
     public async Task A_page_past_the_last_match_is_not_an_empty_result()
     {
         var handler = new FakeHandler(FakeHandler.Json("""{"data":{"mods":{"totalCount":70,"nodes":[]}}}"""));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         var result = await catalog.SearchAsync(new SearchRequest { Phrases = ["lockpicking"], Offset = 100 }, CancellationToken.None);
 
@@ -150,7 +150,7 @@ public class SearchTests
     {
         // One match, and it is shown: nothing is left to be buried by the order.
         var handler = new FakeHandler(FakeHandler.Json(OneMod.Replace("\"totalCount\":70", "\"totalCount\":1")));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         var result = await catalog.SearchAsync(
             new SearchRequest { GameDomain = "kingdomcomedeliverance2", Phrases = ["lockpicking"] }, CancellationToken.None);
@@ -165,7 +165,7 @@ public class SearchTests
     {
         var handler = new FakeHandler(FakeHandler.Json(
             """{"errors":[{"message":"Game not found. Could not find Game nope","path":["game"],"extensions":{"code":"GAME_NOT_FOUND"}}],"data":{"game":null,"mods":{"totalCount":0,"nodes":[]}}}"""));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         var ex = await Assert.ThrowsAsync<NotFoundException>(() =>
             catalog.SearchAsync(new SearchRequest { GameDomain = "nope", Phrases = ["x"] }, CancellationToken.None));
@@ -178,7 +178,7 @@ public class SearchTests
     {
         var handler = new FakeHandler(FakeHandler.Json(
             """{"data":{"game":null,"mods":{"totalCount":0,"nodes":[]}}}"""));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         await Assert.ThrowsAsync<NotFoundException>(() =>
             catalog.SearchAsync(new SearchRequest { GameDomain = "nope", Phrases = ["x"] }, CancellationToken.None));
@@ -217,7 +217,7 @@ public class SearchTests
     [InlineData("x", "some*")]
     public async Task A_star_is_answered_with_advice_that_works(string phrase, string? author)
     {
-        var catalog = new NexusCatalog(new FakeHandler().CreateClient());
+        var catalog = new FakeHandler().CreateCatalog();
 
         var error = await Assert.ThrowsAsync<InvalidInputException>(() => catalog.SearchAsync(
             new SearchRequest { Phrases = [phrase], Author = author }, CancellationToken.None));
@@ -237,7 +237,7 @@ public class SearchTests
     public async Task A_phrase_search_with_more_matches_than_shown_names_the_blind_spot_of_its_order(ModSort? sort, string blindSpot)
     {
         // OneMod is a page of one mod out of 70 matches.
-        var catalog = new NexusCatalog(new FakeHandler(FakeHandler.Json(OneMod)).CreateClient());
+        var catalog = new FakeHandler(FakeHandler.Json(OneMod)).CreateCatalog();
 
         var result = await catalog.SearchAsync(new SearchRequest { Phrases = ["lockpicking"], Sort = sort }, CancellationToken.None);
 
@@ -252,7 +252,7 @@ public class SearchTests
     {
         // The 70th of 70 matches. Nothing follows, but 69 mods came before it, so the note
         // must depend on how much is shown, not on whether more pages remain.
-        var catalog = new NexusCatalog(new FakeHandler(FakeHandler.Json(OneMod)).CreateClient());
+        var catalog = new FakeHandler(FakeHandler.Json(OneMod)).CreateCatalog();
 
         var result = await catalog.SearchAsync(new SearchRequest { Phrases = ["lockpicking"], Offset = 69 }, CancellationToken.None);
 
@@ -263,7 +263,7 @@ public class SearchTests
     public async Task A_search_without_phrases_has_no_note_about_its_order()
     {
         // Nothing is being matched, so no order can bury a match, even relevance asked for by name.
-        var catalog = new NexusCatalog(new FakeHandler(FakeHandler.Json(OneMod)).CreateClient());
+        var catalog = new FakeHandler(FakeHandler.Json(OneMod)).CreateCatalog();
 
         var result = await catalog.SearchAsync(
             new SearchRequest { GameDomain = "kingdomcomedeliverance2", Sort = ModSort.Relevance }, CancellationToken.None);
@@ -277,7 +277,7 @@ public class SearchTests
     public async Task Invalid_input_is_rejected_before_anything_is_sent(SearchRequest request)
     {
         var handler = new FakeHandler();
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         await Assert.ThrowsAsync<InvalidInputException>(() => catalog.SearchAsync(request, CancellationToken.None));
 

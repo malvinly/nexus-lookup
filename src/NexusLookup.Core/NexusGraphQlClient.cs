@@ -45,7 +45,7 @@ public sealed class NexusGraphQlClient(HttpClient http, NexusClientOptions optio
 
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {
-                throw new RateLimitedException(ReadRetryAfter(response));
+                throw new RateLimitedException(ApiResponse.ReadRetryAfter(response));
             }
 
             var text = await response.Content.ReadAsStringAsync(cancellationToken);
@@ -53,7 +53,7 @@ public sealed class NexusGraphQlClient(HttpClient http, NexusClientOptions optio
             if (!response.IsSuccessStatusCode)
             {
                 throw new ApiException(
-                    $"The Nexus Mods API returned HTTP {(int)response.StatusCode} {response.ReasonPhrase}: {Shorten(text)}",
+                    $"The Nexus Mods API returned HTTP {(int)response.StatusCode} {response.ReasonPhrase}: {ApiResponse.Shorten(text)}",
                     (int)response.StatusCode);
             }
 
@@ -84,7 +84,7 @@ public sealed class NexusGraphQlClient(HttpClient http, NexusClientOptions optio
 
             if (root.ValueKind != JsonValueKind.Object)
             {
-                throw new ApiException($"The Nexus Mods API returned an unexpected response: {Shorten(text)}");
+                throw new ApiException($"The Nexus Mods API returned an unexpected response: {ApiResponse.Shorten(text)}");
             }
 
             if (root.TryGetProperty("errors", out var errors)
@@ -162,26 +162,4 @@ public sealed class NexusGraphQlClient(HttpClient http, NexusClientOptions optio
             && path.ValueKind == JsonValueKind.Array
             && path.GetArrayLength() == 1;
     }
-
-    /// <summary>Retry-After is either a number of seconds or a date. Both become a wait time.</summary>
-    private static TimeSpan? ReadRetryAfter(HttpResponseMessage response)
-    {
-        var retryAfter = response.Headers.RetryAfter;
-
-        if (retryAfter?.Delta is { } delta)
-        {
-            return delta;
-        }
-
-        if (retryAfter?.Date is { } date)
-        {
-            var wait = date - DateTimeOffset.UtcNow;
-            return wait > TimeSpan.Zero ? wait : TimeSpan.Zero;
-        }
-
-        return null;
-    }
-
-    private static string Shorten(string text) =>
-        text.Length <= 300 ? text : text[..300] + "...";
 }

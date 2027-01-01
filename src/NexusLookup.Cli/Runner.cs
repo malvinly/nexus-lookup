@@ -16,7 +16,15 @@ internal static class Runner
     public const int InvalidInput = 2;
     public const int NotFound = 3;
     public const int RateLimited = 4;
+    public const int ApiKey = 5;
     public const int Cancelled = 130; // the usual exit code for Ctrl+C
+
+    /// <summary>
+    /// Where the personal API key is read from. Program.cs reads it and hands it to Core.
+    /// There is no command-line option for it on purpose: a key typed there ends up in the
+    /// shell history and in process listings.
+    /// </summary>
+    public const string ApiKeyVariable = "NEXUSMODS_API_KEY";
 
     /// <summary>Recursive, so it can be written after any subcommand: "search ... --json".</summary>
     public static readonly Option<bool> Json = new("--json")
@@ -50,10 +58,17 @@ internal static class Runner
         {
             Console.Error.WriteLine($"error: {ex.Message}");
 
+            if (ex is ApiKeyException)
+            {
+                // Core does not know where this host gets the key from, so that part is said here.
+                Console.Error.WriteLine($"Set the {ApiKeyVariable} environment variable to your personal API key (nexusmods.com, Settings, API keys), then start a new terminal. Do not put the key on a command line or into a file.");
+            }
+
             return ex switch
             {
                 InvalidInputException => InvalidInput,
                 NotFoundException => NotFound,
+                ApiKeyException => ApiKey,
                 // Stopped by the API, or by this tool's own gate before anything was sent.
                 RateLimitedException or ThrottledException => RateLimited,
                 _ => ApiError,

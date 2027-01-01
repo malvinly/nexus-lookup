@@ -37,9 +37,19 @@ internal sealed class FakeHandler(params HttpResponseMessage[] responses) : Http
     public static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK) =>
         new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
+    /// <summary>The API key the clients are given. Null stands for a host that has none.</summary>
+    public string? ApiKey { get; init; } = "test-key";
+
+    private NexusClientOptions Options => new() { ApplicationVersion = "1.2.3", ApiKey = ApiKey };
+
     /// <summary>A GraphQL client wired to this handler.</summary>
-    public NexusGraphQlClient CreateClient() =>
-        new(new HttpClient(this), new NexusClientOptions { ApplicationVersion = "1.2.3" });
+    public NexusGraphQlClient CreateClient() => new(new HttpClient(this), Options);
+
+    /// <summary>A REST v3 client wired to this handler.</summary>
+    public NexusRestClient CreateRestClient() => new(new HttpClient(this), Options);
+
+    /// <summary>A catalog whose two clients are both wired to this handler.</summary>
+    public NexusCatalog CreateCatalog() => new(CreateClient(), CreateRestClient());
 }
 
 internal sealed record SentRequest(

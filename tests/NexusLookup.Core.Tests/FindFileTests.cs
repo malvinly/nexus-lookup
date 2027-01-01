@@ -30,7 +30,7 @@ public class FindFileTests
     private const string NoFiles = """{"data":{"modFileContents":{"totalCount":0,"nodes":[]}}}""";
 
     private static Task<FindFileResult> Find(FakeHandler handler, FindFileRequest request) =>
-        new NexusCatalog(handler.CreateClient()).FindFileAsync(request, CancellationToken.None);
+        handler.CreateCatalog().FindFileAsync(request, CancellationToken.None);
 
     private static JsonElement Variables(FakeHandler handler, int request) =>
         JsonDocument.Parse(handler.Requests[request].Body).RootElement.GetProperty("variables");

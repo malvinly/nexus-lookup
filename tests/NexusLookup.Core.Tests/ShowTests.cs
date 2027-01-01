@@ -33,7 +33,7 @@ public class ShowTests
         """;
 
     private static Task<ModDetails> Show(FakeHandler handler, ShowRequest? request = null) =>
-        new NexusCatalog(handler.CreateClient()).GetModAsync(
+        handler.CreateCatalog().GetModAsync(
             request ?? new ShowRequest { GameDomain = "kingdomcomedeliverance2", ModId = 157 },
             CancellationToken.None);
 

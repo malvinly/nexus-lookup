@@ -15,7 +15,7 @@ public class GamesTests
     public async Task Maps_games_to_their_domain_and_id()
     {
         var handler = new FakeHandler(FakeHandler.Json(TwoGames));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         var result = await catalog.FindGamesAsync(new GamesRequest { Name = " kingdom come " }, CancellationToken.None);
 
@@ -41,7 +41,7 @@ public class GamesTests
     public async Task No_games_found_warns_against_concluding_the_game_is_not_hosted()
     {
         var handler = new FakeHandler(FakeHandler.Json("""{"data":{"games":{"totalCount":0,"nodes":[]}}}"""));
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         var result = await catalog.FindGamesAsync(new GamesRequest { Name = "kingdom cmoe" }, CancellationToken.None);
 
@@ -59,7 +59,7 @@ public class GamesTests
     public async Task Invalid_input_is_rejected_before_anything_is_sent(string name, int limit)
     {
         var handler = new FakeHandler();
-        var catalog = new NexusCatalog(handler.CreateClient());
+        var catalog = handler.CreateCatalog();
 
         await Assert.ThrowsAsync<InvalidInputException>(() =>
             catalog.FindGamesAsync(new GamesRequest { Name = name, Limit = limit }, CancellationToken.None));
