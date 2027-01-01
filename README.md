@@ -108,7 +108,8 @@ A value with a slash is matched against the whole path; anything else against th
 - Search depends on what authors wrote. A mod whose name and description never mention your words will not be found, so try several short synonyms before concluding that nothing exists.
 - `find-file` lists the files inside an uploaded archive, but not what is inside a packed file such as a `.pak`. So a match proves a mod ships the file, while no match proves little.
 - `find-file` cannot sort by relevance, because the API offers no such order for files. With `--game` it lists the newest mods first; without `--game` the order means nothing, and for a common file name only the first 1,080 files can be reached.
-- `find-file` cannot show the name of a hidden or removed mod. Such mods are listed by ID only. If the follow-up call that fetches mod names fails, the matches are still shown, by ID, with a note saying why.
+- `find-file` cannot show the name of a hidden or removed mod. Such mods are listed by ID only.
+- `find-file` prints a `Note:` line (and a `caveats` list in JSON) when a result is easy to over-read: when nothing matched, and when all games were searched.
 - An empty value such as `--phrase ""` or `--game ""` is an error rather than "not given", so a script with an empty variable cannot silently widen a search.
 - `show` builds links for required mods only when they belong to the same game.
 - On HTTP 429 the tool reports the API's `Retry-After` value and stops. It never retries on its own. The documented limits are 20,000 requests a day, then 500 an hour.

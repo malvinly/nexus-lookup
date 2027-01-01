@@ -47,7 +47,7 @@ public class FindFileTests
         Assert.Equal(203, result.TotalFiles);
         Assert.Equal(3, result.FilesReturned);
         Assert.Equal(2, result.Mods.Count);
-        Assert.Null(result.NameLookupError);
+        Assert.Empty(result.Caveats); // a game was given and something matched
 
         var named = result.Mods[0];
         Assert.Equal(188, named.ModId);
@@ -103,21 +103,65 @@ public class FindFileTests
     }
 
     [Fact]
-    public async Task A_failed_name_lookup_keeps_the_matches_and_says_what_happened()
+    public async Task A_failed_mod_lookup_fails_the_whole_command()
     {
+        // The lookup supplies names, adult flags and links. Without it the result would be
+        // easy to misread, so there is no partial answer.
         var handler = new FakeHandler(
             FakeHandler.Json(Game),
             FakeHandler.Json(Files),
             FakeHandler.Json("upstream broke", HttpStatusCode.BadGateway));
 
-        var result = await Find(handler, new FindFileRequest { Pattern = "rpg_param", GameDomain = "kingdomcomedeliverance2" });
+        var ex = await Assert.ThrowsAsync<ApiException>(() =>
+            Find(handler, new FindFileRequest { Pattern = "rpg_param", GameDomain = "kingdomcomedeliverance2" }));
 
-        Assert.Contains("502", result.NameLookupError);
-        Assert.Equal(203, result.TotalFiles);
-        Assert.Equal([188, 96], result.Mods.Select(m => m.ModId));
-        Assert.All(result.Mods, m => Assert.Null(m.Name));
-        Assert.Equal("https://www.nexusmods.com/kingdomcomedeliverance2/mods/188", result.Mods[0].Url);
-        Assert.Equal(3, result.Mods.Sum(m => m.Files.Count));
+        Assert.Equal(502, ex.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_not_found_from_the_mod_lookup_is_an_api_error_not_a_missing_game_or_mod()
+    {
+        var handler = new FakeHandler(
+            FakeHandler.Json(Game),
+            FakeHandler.Json(Files),
+            FakeHandler.Json("""{"errors":[{"message":"Mods not found","path":["legacyMods"],"extensions":{"code":"NOT_FOUND"}}],"data":null}"""));
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() =>
+            Find(handler, new FindFileRequest { Pattern = "rpg_param", GameDomain = "kingdomcomedeliverance2" }));
+
+        Assert.Contains("Looking up the matching mods failed", ex.Message);
+    }
+
+    [Fact]
+    public async Task An_empty_result_warns_that_it_proves_little()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(NoFiles));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "nothing.xyz" });
+
+        Assert.Contains(".pak", Assert.Single(result.Caveats));
+    }
+
+    [Fact]
+    public async Task Searching_all_games_warns_that_the_order_means_nothing()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(Files), FakeHandler.Json(Mods));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "rpg_param" });
+
+        Assert.Contains("order", Assert.Single(result.Caveats));
+    }
+
+    [Fact]
+    public async Task A_path_comes_back_exactly_except_that_it_cannot_break_the_line()
+    {
+        var handler = new FakeHandler(
+            FakeHandler.Json("""{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":1,"filePath":"Data/My  Mod/a\n[999] Fake.xml","fileSize":"1"}]}}}"""),
+            FakeHandler.Json(Mods));
+
+        var result = await Find(handler, new FindFileRequest { Pattern = "My  Mod/" });
+
+        Assert.Equal("Data/My  Mod/a [999] Fake.xml", result.Mods[0].Files[0].Path);
     }
 
     [Fact]

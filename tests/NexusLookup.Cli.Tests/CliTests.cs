@@ -106,10 +106,10 @@ public class CliTests
         var run = await Run(
             handler,
             "search", "-g", "skyrim", "-p", "horse", "-p", "mount",
-            "--match", "title", "--author", "someone", "--category", "gameplay", "--tag", "lore",
+            "--match", "Title", "--author", "someone", "--category", "gameplay", "--tag", "lore",
             "--updated-since", "2026-01-01", "--created-since", "2025-01-01",
             "--min-downloads", "1000", "--min-endorsements", "50",
-            "--sort", "endorsements", "--limit", "7", "--offset", "14", "--exclude-adult");
+            "--sort", "ENDORSEMENTS", "--limit", "7", "--offset", "14", "--exclude-adult");
 
         Assert.Equal(0, run.ExitCode);
         var variables = Variables(handler);
@@ -130,7 +130,7 @@ public class CliTests
         var phrases = groups[0];
         Assert.Equal(2, phrases.GetProperty("nameStemmed").GetArrayLength());
         Assert.Equal("mount", phrases.GetProperty("name")[1].GetProperty("value").GetString());
-        Assert.False(phrases.TryGetProperty("description", out _)); // --match title
+        Assert.False(phrases.TryGetProperty("description", out _)); // --match title, in any letter case
         Assert.Equal("someone", groups[1].GetProperty("author")[0].GetProperty("value").GetString());
 
         Assert.True(variables.GetProperty("sort")[0].TryGetProperty("endorsements", out _));
@@ -184,9 +184,12 @@ public class CliTests
     [InlineData("search", "--phrase", "x", "--updated-since", "yesterday")]
     [InlineData("search", "--game", "skyrim", "--phrase", "")] // must not become "list the whole game"
     [InlineData("search", "--game", "", "--phrase", "x")] // must not become "search all games"
-    [InlineData("search", "--phrase", "x", "--match", "title,description")] // parses as an unnamed enum value
+    [InlineData("search", "--phrase", "x", "--match", "title,description")] // only the exact words are accepted
+    [InlineData("search", "--phrase", "x", "--match", "both,title")] // would otherwise quietly mean "title"
     [InlineData("search", "--phrase", "x", "--match", "7")]
     [InlineData("search", "--phrase", "x", "--match", "nonsense")]
+    [InlineData("search", "--phrase", "x", "--sort", "downloads,endorsements")] // would otherwise mean "updated"
+    [InlineData("search", "--phrase", "x", "--sort", "3")]
     [InlineData("show", "157")] // --game is required
     [InlineData("show", "abc", "--game", "skyrim")]
     [InlineData("find-file", "ab")]
@@ -205,20 +208,6 @@ public class CliTests
     }
 
     [Fact]
-    public async Task The_paging_hint_never_suggests_an_offset_past_the_cap()
-    {
-        var handler = new FakeHandler(FakeHandler.Json(Mods(5000, AdultMod)));
-
-        var run = await Run(handler, "search", "--phrase", "x", "--offset", "1000");
-
-        Assert.Equal(0, run.ExitCode);
-        Assert.StartsWith(
-            "5,000 matches, showing 1,001-1,001. More remain, but paging stops at offset 1000. Narrow the search instead.",
-            run.Out);
-        Assert.DoesNotContain("--offset 1001", run.Out);
-    }
-
-    [Fact]
     public async Task Games_has_no_offset_option_so_its_hint_does_not_mention_one()
     {
         var handler = new FakeHandler(FakeHandler.Json(
@@ -227,7 +216,7 @@ public class CliTests
         var run = await Run(handler, "games", "skyrim", "--limit", "1");
 
         Assert.Equal(0, run.ExitCode);
-        Assert.StartsWith("4 games, showing 1-1. Raise --limit or use a more specific name to see the rest.", run.Out);
+        Assert.StartsWith("4 games, showing 1-1. Not all are shown: use a more specific name, or raise --limit (at most 80).", run.Out);
         Assert.DoesNotContain("--offset", run.Out);
         Assert.Contains("domain: skyrimspecialedition    id: 1704    mods: 149,957", run.Out);
     }
@@ -266,18 +255,60 @@ public class CliTests
     }
 
     [Fact]
-    public async Task Find_file_says_when_mod_names_could_not_be_loaded()
+    public async Task Find_file_prints_its_caveats_and_marks_mods_it_could_not_name()
     {
         var handler = new FakeHandler(
-            FakeHandler.Json("""{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":13327,"filePath":"A/rpg_param.xml","fileSize":"2048"}]}}}"""),
-            FakeHandler.Json("upstream broke", HttpStatusCode.BadGateway));
+            FakeHandler.Json("""{"data":{"modFileContents":{"totalCount":500,"nodes":[{"gameId":7286,"modId":188,"fileId":13327,"filePath":"A/rpg_param.xml","fileSize":"2048"}]}}}"""),
+            FakeHandler.Json("""{"data":{"legacyMods":{"totalCount":0,"nodes":[]}}}"""));
 
         var run = await Run(handler, "find-file", "rpg_param");
 
         Assert.Equal(0, run.ExitCode);
-        Assert.StartsWith("1 matching file, showing 1-1.", run.Out);
-        Assert.Contains("[Mod names could not be loaded, so mods are listed by ID only:", run.Out);
-        Assert.Contains("[188] (name not loaded)", run.Out);
+        Assert.StartsWith("500 matching files, showing 1-1. Use --offset 1 for more.", run.Out);
+        Assert.Contains("Note: All games were searched, so the order of these results means nothing.", run.Out);
+        Assert.Contains("[188] (name unavailable; the mod may be hidden or removed)", run.Out);
+        Assert.Contains("game ID 7286", run.Out);
         Assert.Contains("- A/rpg_param.xml  (file 13327, 2 KB)", run.Out);
+    }
+
+    [Fact]
+    public async Task An_empty_find_file_result_says_why_it_proves_little()
+    {
+        var handler = new FakeHandler(FakeHandler.Json("""{"data":{"modFileContents":{"totalCount":0,"nodes":[]}}}"""));
+
+        var run = await Run(handler, "find-file", "nothing.xyz");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.StartsWith("0 matching files.", run.Out);
+        Assert.Contains("Note: No match does not prove that no mod changes this file", run.Out);
+    }
+
+    [Fact]
+    public async Task A_failed_mod_lookup_in_find_file_exits_1_with_nothing_on_stdout()
+    {
+        var handler = new FakeHandler(
+            FakeHandler.Json("""{"data":{"modFileContents":{"totalCount":1,"nodes":[{"gameId":7286,"modId":188,"fileId":13327,"filePath":"A/rpg_param.xml","fileSize":"2048"}]}}}"""),
+            FakeHandler.Json("<html>\nBad Gateway\n</html>", HttpStatusCode.BadGateway));
+
+        var run = await Run(handler, "find-file", "rpg_param");
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal("", run.Out);
+        Assert.StartsWith("error: ", run.Err);
+    }
+
+    [Theory]
+    [InlineData(999, 1, "Use --offset 1000 for more.")] // the cap itself is still a valid offset
+    [InlineData(999, 2, "Use --offset 1000 for the last page that can be reached.")]
+    [InlineData(1000, 1, "More remain, but paging stops at offset 1000. Narrow the search instead.")]
+    public async Task The_paging_hint_only_suggests_offsets_the_command_accepts(int offset, int rows, string hint)
+    {
+        var nodes = string.Join(",", Enumerable.Repeat(AdultMod, rows));
+        var handler = new FakeHandler(FakeHandler.Json(Mods(5000, nodes)));
+
+        var run = await Run(handler, "search", "--phrase", "x", "--offset", offset.ToString());
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.EndsWith(hint, run.Out.Split('\n')[0].Trim());
     }
 }

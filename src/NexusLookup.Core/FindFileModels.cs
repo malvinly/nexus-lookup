@@ -52,17 +52,16 @@ public sealed record FindFileRequest
 /// <param name="TotalFiles">How many files match in total. This counts files, not mods.</param>
 /// <param name="Offset">How many matching files were skipped before the first returned one.</param>
 /// <param name="FilesReturned">How many matching files this result holds, across all its mods.</param>
-/// <param name="NameLookupError">
-/// Null normally. When the follow-up call that fetches mod names failed, this holds the reason
-/// and every mod in the result has a null name. The file matches themselves are still complete.
+/// <param name="Caveats">
+/// Plain sentences a reader needs in order not to over-read this result, for example that
+/// an empty result proves little. Built here so every host shows the same warnings.
 /// </param>
 public sealed record FindFileResult(
-    int TotalFiles, int Offset, int FilesReturned, IReadOnlyList<ModFileMatches> Mods, string? NameLookupError);
+    int TotalFiles, int Offset, int FilesReturned, IReadOnlyList<ModFileMatches> Mods, IReadOnlyList<string> Caveats);
 
 /// <summary>
-/// One mod and its matching files. The name and the fields after it are null when the mod
-/// could not be looked up: it is hidden or removed, or the whole name lookup failed
-/// (see <see cref="FindFileResult.NameLookupError"/>).
+/// One mod and its matching files. The name and the fields after it are null when the
+/// mod could not be looked up, which happens for hidden or removed mods.
 /// </summary>
 public sealed record ModFileMatches(
     int GameId,

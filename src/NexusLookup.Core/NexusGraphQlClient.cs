@@ -10,6 +10,9 @@ namespace NexusLookup.Core;
 /// The only class that talks to the Nexus Mods GraphQL v2 API. It sends one query,
 /// turns every kind of failure into a <see cref="NexusException"/>, and deserializes
 /// the "data" part of the response. It knows nothing about mods or games.
+///
+/// The host should give it an HttpClient with automatic redirects turned off, so a request
+/// can never be forwarded to a host other than api.nexusmods.com.
 /// </summary>
 public sealed class NexusGraphQlClient(HttpClient http, NexusClientOptions options)
 {
@@ -141,6 +144,7 @@ public sealed class NexusGraphQlClient(HttpClient http, NexusClientOptions optio
     /// <summary>
     /// True for an error whose code ends in NOT_FOUND ("NOT_FOUND", "GAME_NOT_FOUND") and
     /// whose "path" names a top-level field of the query, such as ["mod"] or ["game"].
+    /// An error with no path is about the request as a whole, not about a missing object.
     /// </summary>
     private static bool IsTopLevelNotFound(JsonElement error)
     {
@@ -154,9 +158,9 @@ public sealed class NexusGraphQlClient(HttpClient http, NexusClientOptions optio
             return false;
         }
 
-        return !error.TryGetProperty("path", out var path)
-            || path.ValueKind != JsonValueKind.Array
-            || path.GetArrayLength() <= 1;
+        return error.TryGetProperty("path", out var path)
+            && path.ValueKind == JsonValueKind.Array
+            && path.GetArrayLength() == 1;
     }
 
     /// <summary>Retry-After is either a number of seconds or a date. Both become a wait time.</summary>

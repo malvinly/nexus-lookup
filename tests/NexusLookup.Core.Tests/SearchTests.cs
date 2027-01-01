@@ -114,13 +114,24 @@ public class SearchTests
     public async Task An_unknown_game_is_not_found_rather_than_zero_matches()
     {
         var handler = new FakeHandler(FakeHandler.Json(
-            """{"errors":[{"message":"Game not found. Could not find Game nope","extensions":{"code":"GAME_NOT_FOUND"}}],"data":{"game":null,"mods":{"totalCount":0,"nodes":[]}}}"""));
+            """{"errors":[{"message":"Game not found. Could not find Game nope","path":["game"],"extensions":{"code":"GAME_NOT_FOUND"}}],"data":{"game":null,"mods":{"totalCount":0,"nodes":[]}}}"""));
         var catalog = new NexusCatalog(handler.CreateClient());
 
         var ex = await Assert.ThrowsAsync<NotFoundException>(() =>
             catalog.SearchAsync(new SearchRequest { GameDomain = "nope", Phrases = ["x"] }, CancellationToken.None));
 
         Assert.Contains("nope", ex.Message);
+    }
+
+    [Fact]
+    public async Task A_null_game_without_any_error_is_not_found_too()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(
+            """{"data":{"game":null,"mods":{"totalCount":0,"nodes":[]}}}"""));
+        var catalog = new NexusCatalog(handler.CreateClient());
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            catalog.SearchAsync(new SearchRequest { GameDomain = "nope", Phrases = ["x"] }, CancellationToken.None));
     }
 
     public static TheoryData<SearchRequest> InvalidRequests => new()

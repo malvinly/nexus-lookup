@@ -13,8 +13,10 @@ internal sealed record Page<T>(int TotalCount, List<T> Nodes);
 
 internal sealed record GameRef(string DomainName);
 
-// search
-internal sealed record SearchData(Page<SearchMod> Mods);
+// search. "Game" is only asked for when a game was given, hence the default.
+internal sealed record SearchData(Page<SearchMod> Mods, GameIdOnly? Game = null);
+
+internal sealed record GameIdOnly(int Id);
 
 internal sealed record SearchMod(
     int ModId,

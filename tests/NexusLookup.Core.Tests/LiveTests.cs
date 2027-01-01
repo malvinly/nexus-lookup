@@ -127,6 +127,7 @@ public class LiveTests
             new ShowRequest { GameDomain = Kcd2, ModId = 14 }, CancellationToken.None);
 
         Assert.True(mod.RequiredByCount > 0);
+        Assert.NotEmpty(mod.RequiredBy);
         Assert.All(mod.RequiredBy, r => Assert.StartsWith("https://www.nexusmods.com/", r.Url));
     }
 

@@ -65,12 +65,21 @@ internal static class TextCleaner
 
     /// <summary>
     /// For short fields that are not markup: names, authors, versions, tags, file paths.
-    /// The text is kept as typed, except that control characters are dropped and whitespace
-    /// is squeezed to single spaces. That way a name cannot carry terminal escape codes or
-    /// fake extra output lines with embedded line breaks.
+    /// Line breaks and tabs become a space and other control characters are dropped, so a
+    /// name cannot carry terminal escape codes or fake extra output lines. Nothing else is
+    /// touched: no trimming and no squeezing of spaces, because a file path must come back
+    /// exactly as it is in the archive.
     /// </summary>
-    public static string Label(string? raw) =>
-        string.IsNullOrEmpty(raw) ? "" : Regex.Replace(DropControlCharacters(raw), @"\s+", " ", Options).Trim();
+    public static string Label(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return "";
+        }
+
+        var oneLine = raw.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ');
+        return string.Concat(oneLine.Where(c => !char.IsControl(c)));
+    }
 
     /// <summary>Drops control characters (terminal escape codes, for example) but keeps line breaks and tabs.</summary>
     private static string DropControlCharacters(string text) =>

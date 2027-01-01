@@ -54,6 +54,13 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
 
         var data = await graphQl.QueryAsync<SearchData>(query, variables, cancellationToken);
 
+        // The API answers an unknown domain with a "not found" error, which the client has
+        // already thrown. This covers a plain null too, so it can never pass as "0 matches".
+        if (search.GameDomain is not null && data.Game is null)
+        {
+            throw new NotFoundException($"Game not found: {search.GameDomain}");
+        }
+
         var mods = data.Mods.Nodes
             .Select(mod => new ModSummary(
                 GameDomain: mod.Game.DomainName,
@@ -219,7 +226,8 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             ["filter"] = FilterBuilder.FileContentsFilter(find.Pattern, game?.Id),
             // The API cannot sort files by relevance, only by these IDs. Highest mod ID first means
             // newest mod first within one game. Mod IDs are numbered per game, so across games the
-            // order says nothing useful. The other two keys only make the order stable for paging.
+            // order says nothing useful. The other two keys keep a mod's archives together and in a
+            // fixed order. Paths inside one archive still tie, so their order between pages is the API's.
             ["sort"] = new JsonArray(
                 new JsonObject { ["modId"] = new JsonObject { ["direction"] = "DESC" } },
                 new JsonObject { ["gameId"] = new JsonObject { ["direction"] = "ASC" } },
@@ -231,22 +239,11 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
         var files = (await graphQl.QueryAsync<FileContentsData>(filesQuery, filesVariables, cancellationToken))
             .ModFileContents;
 
-        // The file search returns IDs only. One more call fetches the names of the mods involved.
-        // The matches are the answer and the names only decorate it, so if that call fails the
-        // matches are still returned, with the reason in NameLookupError. A rate limit is not
-        // caught here: it always surfaces as an error.
+        // The file search returns IDs only. One more call fetches the mods involved: their names,
+        // and also the adult flag and, when no game was given, the domain needed to build a link.
+        // If that call fails the whole command fails. A result without those would be easy to misread.
         var groups = files.Nodes.GroupBy(f => (f.GameId, f.ModId)).ToList();
-        Dictionary<(int GameId, int ModId), LegacyMod> mods;
-        string? nameLookupError = null;
-        try
-        {
-            mods = await GetModsByIdAsync(groups.Select(g => g.Key).ToList(), cancellationToken);
-        }
-        catch (ApiException ex)
-        {
-            mods = [];
-            nameLookupError = ex.Message;
-        }
+        var mods = await GetModsByIdAsync(groups.Select(g => g.Key).ToList(), cancellationToken);
 
         var matches = groups
             .Select(group =>
@@ -268,7 +265,17 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             })
             .ToList();
 
-        return new FindFileResult(files.TotalCount, find.Offset, files.Nodes.Count, matches, nameLookupError);
+        var caveats = new List<string>();
+        if (files.TotalCount == 0)
+        {
+            caveats.Add("No match does not prove that no mod changes this file: files packed inside archives such as .pak are not listed.");
+        }
+        else if (game is null)
+        {
+            caveats.Add("All games were searched, so the order of these results means nothing. Give a game to get its newest mods first.");
+        }
+
+        return new FindFileResult(files.TotalCount, find.Offset, files.Nodes.Count, matches, caveats);
     }
 
     /// <summary>Resolves a game domain to the game, or throws <see cref="NotFoundException"/>.</summary>
@@ -310,7 +317,18 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
             ["count"] = ids.Count,
         };
 
-        var data = await graphQl.QueryAsync<LegacyModsData>(query, variables, cancellationToken);
+        LegacyModsData data;
+        try
+        {
+            data = await graphQl.QueryAsync<LegacyModsData>(query, variables, cancellationToken);
+        }
+        catch (NotFoundException ex)
+        {
+            // The API normally just leaves unknown mods out. If it ever answers "not found" here,
+            // that must not reach the caller as such: the file search itself found matches, and
+            // "not found" would read as "no such game or mod".
+            throw new ApiException($"Looking up the matching mods failed: {ex.Message}", innerException: ex);
+        }
 
         // Filled with the indexer rather than ToDictionary, which would throw if the API ever
         // returned the same mod twice.

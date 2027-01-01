@@ -59,7 +59,7 @@ public class NexusGraphQlClientTests
     public async Task Not_found_error_codes_become_not_found(string code)
     {
         var handler = new FakeHandler(FakeHandler.Json(
-            """{"errors":[{"message":"Mod not found","extensions":{"code":"CODE"}}],"data":null}"""
+            """{"errors":[{"message":"Mod not found","path":["mod"],"extensions":{"code":"CODE"}}],"data":null}"""
                 .Replace("CODE", code)));
 
         var ex = await Assert.ThrowsAsync<NotFoundException>(() => Query(handler));
@@ -78,16 +78,50 @@ public class NexusGraphQlClientTests
         Assert.Contains("User not found", ex.Message);
     }
 
-    [Fact]
-    public async Task A_not_found_mixed_with_another_error_is_an_api_error()
+    [Theory]
+    [InlineData("""{"message":"Mod not found","path":["mod"],"extensions":{"code":"NOT_FOUND"}},{"message":"Internal server error"}""")]
+    [InlineData("""{"message":"Internal server error"},{"message":"Mod not found","path":["mod"],"extensions":{"code":"NOT_FOUND"}}""")]
+    public async Task A_not_found_mixed_with_another_error_is_an_api_error_in_either_order(string errors)
     {
-        var handler = new FakeHandler(FakeHandler.Json(
-            """{"errors":[{"message":"Mod not found","path":["mod"],"extensions":{"code":"NOT_FOUND"}},{"message":"Internal server error"}],"data":null}"""));
+        var handler = new FakeHandler(FakeHandler.Json("""{"errors":[ERRORS],"data":null}""".Replace("ERRORS", errors)));
 
         var ex = await Assert.ThrowsAsync<ApiException>(() => Query(handler));
 
         Assert.Contains("Mod not found", ex.Message);
         Assert.Contains("Internal server error", ex.Message);
+    }
+
+    [Fact]
+    public async Task Several_top_level_not_found_errors_are_still_not_found()
+    {
+        // "show" asks for the mod and its files in one query, so a missing mod can be reported twice.
+        var handler = new FakeHandler(FakeHandler.Json(
+            """{"errors":[{"message":"Mod not found","path":["mod"],"extensions":{"code":"NOT_FOUND"}},{"message":"Mod not found","path":["modFiles"],"extensions":{"code":"NOT_FOUND"}}],"data":null}"""));
+
+        await Assert.ThrowsAsync<NotFoundException>(() => Query(handler));
+    }
+
+    [Fact]
+    public async Task A_not_found_with_no_path_is_about_the_request_not_a_missing_object()
+    {
+        var handler = new FakeHandler(FakeHandler.Json(
+            """{"errors":[{"message":"PersistedQueryNotFound","extensions":{"code":"PERSISTED_QUERY_NOT_FOUND"}}]}"""));
+
+        await Assert.ThrowsAsync<ApiException>(() => Query(handler));
+    }
+
+    [Fact]
+    public async Task A_redirect_is_an_api_error_when_the_client_does_not_follow_it()
+    {
+        // The CLI turns automatic redirects off, so a redirect arrives here as a plain 3xx response.
+        var redirect = FakeHandler.Json("", HttpStatusCode.Found);
+        redirect.Headers.Location = new Uri("https://elsewhere.example/graphql");
+        var handler = new FakeHandler(redirect);
+
+        var ex = await Assert.ThrowsAsync<ApiException>(() => Query(handler));
+
+        Assert.Equal(302, ex.StatusCode);
+        Assert.Single(handler.Requests);
     }
 
     [Fact]

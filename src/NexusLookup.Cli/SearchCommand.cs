@@ -15,11 +15,15 @@ internal static class SearchCommand
         {
             Description = "Game domain name, for example kingdomcomedeliverance2 (find it with the 'games' command). Leave out to search all games.",
         };
-        var match = new Option<MatchField>("--match")
+        // --match and --sort are read as text and limited to these exact words. Letting the
+        // library parse them as enums also accepts numbers and comma lists: "both,title" would
+        // quietly become "title".
+        var match = new Option<string>("--match")
         {
             Description = "Where to look for the phrases.",
-            DefaultValueFactory = _ => MatchField.Both,
+            DefaultValueFactory = _ => "both",
         };
+        match.AcceptOnlyFromAmong(StringComparer.OrdinalIgnoreCase, "both", "title", "description");
         var author = new Option<string?>("--author") { Description = "Part of the author's or uploader's name." };
         var category = new Option<string?>("--category") { Description = "Part of the category name, for example gameplay." };
         var tag = new Option<string?>("--tag") { Description = "Part of a tag name." };
@@ -27,10 +31,11 @@ internal static class SearchCommand
         var createdSince = new Option<string?>("--created-since") { Description = "Only mods first published on or after this date (yyyy-MM-dd, UTC)." };
         var minDownloads = new Option<int?>("--min-downloads") { Description = "Only mods with at least this many downloads." };
         var minEndorsements = new Option<int?>("--min-endorsements") { Description = "Only mods with at least this many endorsements." };
-        var sort = new Option<ModSort?>("--sort")
+        var sort = new Option<string?>("--sort")
         {
             Description = "Order of the results, highest or newest first. Default: relevance when a phrase is given, otherwise downloads.",
         };
+        sort.AcceptOnlyFromAmong(StringComparer.OrdinalIgnoreCase, "relevance", "downloads", "endorsements", "updated", "created");
         var limit = new Option<int>("--limit")
         {
             Description = $"How many mods to show (1-{SearchRequest.MaxLimit}).",
@@ -66,7 +71,12 @@ internal static class SearchCommand
                 {
                     Phrases = parse.GetValue(phrase) ?? [],
                     GameDomain = parse.GetValue(game),
-                    Match = parse.GetValue(match),
+                    Match = parse.GetValue(match)?.ToLowerInvariant() switch
+                    {
+                        "title" => MatchField.Title,
+                        "description" => MatchField.Description,
+                        _ => MatchField.Both,
+                    },
                     Author = parse.GetValue(author),
                     Category = parse.GetValue(category),
                     Tag = parse.GetValue(tag),
@@ -74,7 +84,15 @@ internal static class SearchCommand
                     CreatedSince = ParseDate(parse.GetValue(createdSince)),
                     MinDownloads = parse.GetValue(minDownloads),
                     MinEndorsements = parse.GetValue(minEndorsements),
-                    Sort = parse.GetValue(sort),
+                    Sort = parse.GetValue(sort)?.ToLowerInvariant() switch
+                    {
+                        "relevance" => ModSort.Relevance,
+                        "downloads" => ModSort.Downloads,
+                        "endorsements" => ModSort.Endorsements,
+                        "updated" => ModSort.Updated,
+                        "created" => ModSort.Created,
+                        _ => null,
+                    },
                     Limit = parse.GetValue(limit),
                     Offset = parse.GetValue(offset),
                     ExcludeAdult = parse.GetValue(excludeAdult),

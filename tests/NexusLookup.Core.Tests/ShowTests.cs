@@ -93,6 +93,31 @@ public class ShowTests
     }
 
     [Fact]
+    public async Task No_text_from_a_mod_page_can_carry_control_characters_or_line_breaks()
+    {
+        // In the JSON below, \u001b is the escape character and \n a line break.
+        var hostile = Mod
+            .Replace("The Master Lockpicker", "Evil\\u001b[2J\\nname")
+            .Replace("SomeAccount", "Up\\u0007loader")
+            .Replace("\"name\":\"Gameplay\"", "\"name\":\"Tag\\nline\"")
+            .Replace("Sectorial Lockpicking", "Req\\nname")
+            .Replace("Legacy of the Forge", "Dlc\\nname")
+            .Replace("Main-157-1-4.zip", "Main\\nfile.zip")
+            .Replace("\"name\":\"Main\"", "\"name\":\"Main\\u001b[0m\"");
+        var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(hostile));
+
+        var mod = await Show(handler);
+
+        Assert.Equal("Evil[2J name", mod.Name);
+        Assert.Equal("Uploader", mod.Uploader);
+        Assert.Equal("Tag line", mod.Tags[0]);
+        Assert.Equal("Req name", mod.Requirements[0].Name);
+        Assert.Equal("Dlc name", mod.DlcRequirements[0]);
+        Assert.Equal("Main file.zip", mod.Files[1].FileName);
+        Assert.Equal("Main[0m", mod.Files[1].Name);
+    }
+
+    [Fact]
     public async Task Requirements_get_urls_where_they_can_be_built()
     {
         var handler = new FakeHandler(FakeHandler.Json(Game), FakeHandler.Json(Mod));
@@ -174,7 +199,7 @@ public class ShowTests
     {
         var handler = new FakeHandler(
             FakeHandler.Json(Game),
-            FakeHandler.Json("""{"errors":[{"message":"Mod not found","extensions":{"code":"NOT_FOUND"}}],"data":null}"""));
+            FakeHandler.Json("""{"errors":[{"message":"Mod not found","path":["mod"],"extensions":{"code":"NOT_FOUND"}}],"data":null}"""));
 
         await Assert.ThrowsAsync<NotFoundException>(() => Show(handler));
     }
@@ -183,7 +208,7 @@ public class ShowTests
     public async Task A_missing_game_is_not_found_and_the_mod_is_never_asked_for()
     {
         var handler = new FakeHandler(FakeHandler.Json(
-            """{"errors":[{"message":"Game not found. Could not find Game nope","extensions":{"code":"GAME_NOT_FOUND"}}],"data":{"game":null}}"""));
+            """{"errors":[{"message":"Game not found. Could not find Game nope","path":["game"],"extensions":{"code":"GAME_NOT_FOUND"}}],"data":{"game":null}}"""));
 
         await Assert.ThrowsAsync<NotFoundException>(() =>
             Show(handler, new ShowRequest { GameDomain = "nope", ModId = 1 }));

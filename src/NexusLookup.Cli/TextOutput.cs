@@ -107,18 +107,16 @@ internal static class TextOutput
             text.AppendLine($"The files shown are in {Number(result.Mods.Count)} mod(s).");
         }
 
-        if (result.NameLookupError is not null)
+        foreach (var caveat in result.Caveats)
         {
-            text.AppendLine($"[Mod names could not be loaded, so mods are listed by ID only: {result.NameLookupError}]");
+            text.AppendLine($"Note: {caveat}");
         }
 
         foreach (var mod in result.Mods)
         {
-            var details = mod.Name is not null
-                ? $"{mod.Name}  ({By(mod.Author).TrimStart(',', ' ')}, {Number(mod.Downloads ?? 0)} downloads){Adult(mod.AdultContent ?? false)}"
-                : result.NameLookupError is null
-                    ? "(name unavailable; the mod may be hidden or removed)"
-                    : "(name not loaded)";
+            var details = mod.Name is null
+                ? "(name unavailable; the mod may be hidden or removed)"
+                : $"{mod.Name}  ({By(mod.Author).TrimStart(',', ' ')}, {Number(mod.Downloads ?? 0)} downloads){Adult(mod.AdultContent ?? false)}";
 
             text.AppendLine();
             text.AppendLine($"[{mod.ModId}] {details}");
@@ -168,9 +166,10 @@ internal static class TextOutput
         {
             more = maxOffset switch
             {
-                null => " Raise --limit or use a more specific name to see the rest.",
-                { } max when last > max => $" More remain, but paging stops at offset {max}. Narrow the search instead.",
-                _ => $" Use --offset {last} for more.",
+                null => $" Not all are shown: use a more specific name, or raise --limit (at most {GamesRequest.MaxLimit}).",
+                { } max when last <= max => $" Use --offset {last} for more.",
+                { } max when offset < max => $" Use --offset {max} for the last page that can be reached.",
+                { } max => $" More remain, but paging stops at offset {max}. Narrow the search instead.",
             };
         }
 
