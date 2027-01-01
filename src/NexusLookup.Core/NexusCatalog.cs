@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace NexusLookup.Core;
@@ -9,6 +10,10 @@ namespace NexusLookup.Core;
 /// </summary>
 public sealed class NexusCatalog(NexusGraphQlClient graphQl)
 {
+    // How many requirements "show" asks for. The result carries the real totals, so a cap is visible.
+    private const int MaxRequirements = 50;
+    private const int MaxRequiredBy = 20;
+
     /// <summary>Searches mods by phrase and filters.</summary>
     public async Task<SearchResult> SearchAsync(SearchRequest request, CancellationToken cancellationToken)
     {
@@ -66,6 +71,252 @@ public sealed class NexusCatalog(NexusGraphQlClient graphQl)
 
         return new SearchResult(data.Mods.TotalCount, search.Offset, mods);
     }
+
+    /// <summary>Finds games by name, to learn a game's domain name and numeric ID.</summary>
+    public async Task<GamesResult> FindGamesAsync(GamesRequest request, CancellationToken cancellationToken)
+    {
+        var games = request.Validated();
+
+        const string query = """
+            query($filter: GamesSearchFilter, $sort: [GamesSearchSort!], $count: Int) {
+              games(filter: $filter, sort: $sort, count: $count) {
+                totalCount
+                nodes { id name domainName modCount }
+              }
+            }
+            """;
+
+        var variables = new JsonObject
+        {
+            ["filter"] = FilterBuilder.GamesFilter(games.Name),
+            // Most downloaded first, so "skyrim" lists Special Edition ahead of the console ports.
+            ["sort"] = new JsonArray(new JsonObject { ["downloads"] = new JsonObject { ["direction"] = "DESC" } }),
+            ["count"] = games.Limit,
+        };
+
+        var data = await graphQl.QueryAsync<GamesData>(query, variables, cancellationToken);
+
+        return new GamesResult(
+            data.Games.TotalCount,
+            data.Games.Nodes.Select(g => new GameInfo(g.Id, g.Name, g.DomainName, g.ModCount)).ToList());
+    }
+
+    /// <summary>Gets one mod's details: description, tags, requirements and files.</summary>
+    public async Task<ModDetails> GetModAsync(ShowRequest request, CancellationToken cancellationToken)
+    {
+        var show = request.Validated();
+
+        // The mod queries want the game's numeric ID, so the domain is resolved first.
+        var game = await GetGameAsync(show.GameDomain, cancellationToken);
+
+        var query = $$"""
+            query($game: ID!, $mod: ID!) {
+              mod(gameId: $game, modId: $mod) {
+                uid modId name summary description author uploader { name } version status category
+                adultContent createdAt updatedAt downloads endorsements
+                tags { name }
+                modRequirements {
+                  dlcRequirements { gameExpansion { name } }
+                  nexusRequirements(count: {{MaxRequirements}}) {
+                    totalCount
+                    nodes { modId gameId modName url notes externalRequirement }
+                  }
+                  modsRequiringThisMod(count: {{MaxRequiredBy}}) {
+                    totalCount
+                    nodes { modId gameId modName url notes externalRequirement }
+                  }
+                }
+              }
+              modFiles(gameId: $game, modId: $mod) {
+                uid fileId name version category date sizeInBytes uri description totalDownloads
+              }
+            }
+            """;
+
+        var variables = new JsonObject
+        {
+            ["game"] = game.Id.ToString(CultureInfo.InvariantCulture),
+            ["mod"] = show.ModId.ToString(CultureInfo.InvariantCulture),
+        };
+
+        var data = await graphQl.QueryAsync<ShowData>(query, variables, cancellationToken);
+        var mod = data.Mod;
+
+        var fullDescription = TextCleaner.ToPlainText(mod.Description);
+        var (description, truncated) = TextCleaner.Truncate(fullDescription, show.MaxDescriptionChars);
+
+        // Current files before old versions, newest first within each, so the cap keeps what matters.
+        var files = data.ModFiles
+            .OrderBy(f => f.Category is "OLD_VERSION" or "ARCHIVED" or "REMOVED")
+            .ThenByDescending(f => f.Date)
+            .Take(show.MaxFiles)
+            .Select(f => new ModFileInfo(
+                FileId: f.FileId,
+                Uid: f.Uid,
+                Name: f.Name,
+                Version: f.Version,
+                Category: f.Category,
+                UploadedAt: DateTimeOffset.FromUnixTimeSeconds(f.Date),
+                SizeBytes: f.SizeInBytes,
+                FileName: f.Uri,
+                Description: NullIfEmpty(TextCleaner.ToSingleLine(f.Description)),
+                Downloads: f.TotalDownloads))
+            .ToList();
+
+        return new ModDetails
+        {
+            GameDomain = game.DomainName,
+            GameName = game.Name,
+            GameId = game.Id,
+            ModId = mod.ModId,
+            Uid = mod.Uid,
+            Name = mod.Name,
+            Summary = TextCleaner.ToSingleLine(mod.Summary),
+            Author = mod.Author,
+            Uploader = mod.Uploader.Name,
+            Version = mod.Version,
+            Status = mod.Status,
+            Category = mod.Category,
+            AdultContent = mod.AdultContent ?? false,
+            CreatedAt = mod.CreatedAt,
+            UpdatedAt = mod.UpdatedAt,
+            Downloads = mod.Downloads,
+            Endorsements = mod.Endorsements,
+            Url = ModUrl(game.DomainName, mod.ModId),
+            Tags = mod.Tags.Select(t => t.Name).ToList(),
+            Description = description,
+            DescriptionLength = fullDescription.Length,
+            DescriptionTruncated = truncated,
+            Requirements = mod.ModRequirements.NexusRequirements.Nodes.Select(r => ToRequirement(r, game)).ToList(),
+            RequirementCount = mod.ModRequirements.NexusRequirements.TotalCount,
+            DlcRequirements = mod.ModRequirements.DlcRequirements.Select(d => d.GameExpansion.Name).ToList(),
+            RequiredBy = mod.ModRequirements.ModsRequiringThisMod.Nodes.Select(r => ToRequirement(r, game)).ToList(),
+            RequiredByCount = mod.ModRequirements.ModsRequiringThisMod.TotalCount,
+            Files = files,
+            FileCount = data.ModFiles.Count,
+        };
+    }
+
+    /// <summary>Finds mods whose archives contain a file name or path, grouped by mod.</summary>
+    public async Task<FindFileResult> FindFileAsync(FindFileRequest request, CancellationToken cancellationToken)
+    {
+        var find = request.Validated();
+
+        // The file search filters by numeric game ID, so a given domain is resolved first.
+        var game = find.GameDomain is null ? null : await GetGameAsync(find.GameDomain, cancellationToken);
+
+        const string filesQuery = """
+            query($filter: ModFileContentSearchFilter, $sort: [ModFileContentSearchSort!], $count: Int, $offset: Int) {
+              modFileContents(filter: $filter, sort: $sort, count: $count, offset: $offset) {
+                totalCount
+                nodes { gameId modId fileId filePath fileSize }
+              }
+            }
+            """;
+
+        var filesVariables = new JsonObject
+        {
+            ["filter"] = FilterBuilder.FileContentsFilter(find.Pattern, game?.Id),
+            // The API cannot sort these by relevance. Newest mods first is the most useful order it offers.
+            ["sort"] = new JsonArray(new JsonObject { ["modId"] = new JsonObject { ["direction"] = "DESC" } }),
+            ["count"] = find.Limit,
+            ["offset"] = find.Offset,
+        };
+
+        var files = (await graphQl.QueryAsync<FileContentsData>(filesQuery, filesVariables, cancellationToken))
+            .ModFileContents;
+
+        // The file search returns IDs only. One more call fetches the names of the mods involved.
+        var groups = files.Nodes.GroupBy(f => (f.GameId, f.ModId)).ToList();
+        var mods = await GetModsByIdAsync(groups.Select(g => g.Key).ToList(), cancellationToken);
+
+        var matches = groups
+            .Select(group =>
+            {
+                var (gameId, modId) = group.Key;
+                mods.TryGetValue(group.Key, out var mod);
+                var domain = mod?.Game.DomainName ?? game?.DomainName;
+
+                return new ModFileMatches(
+                    GameId: gameId,
+                    GameDomain: domain,
+                    ModId: modId,
+                    Name: mod?.Name,
+                    Author: mod?.Author,
+                    Downloads: mod?.Downloads,
+                    AdultContent: mod?.AdultContent,
+                    Url: domain is null ? null : ModUrl(domain, modId),
+                    Files: group.Select(f => new FileMatch(f.FileId, f.FilePath, f.FileSize)).ToList());
+            })
+            .ToList();
+
+        return new FindFileResult(files.TotalCount, find.Offset, files.Nodes.Count, matches);
+    }
+
+    /// <summary>Resolves a game domain to the game, or throws <see cref="NotFoundException"/>.</summary>
+    private async Task<GameNode> GetGameAsync(string domain, CancellationToken cancellationToken)
+    {
+        const string query = "query($domain: String!) { game(domainName: $domain) { id name domainName } }";
+
+        var data = await graphQl.QueryAsync<GameData>(
+            query, new JsonObject { ["domain"] = domain }, cancellationToken);
+
+        // The API normally answers an unknown domain with a "not found" error, which the client
+        // has already turned into NotFoundException. This covers a plain null as well.
+        return data.Game ?? throw new NotFoundException($"Game not found: {domain}");
+    }
+
+    /// <summary>Looks up names for a set of (game ID, mod ID) pairs. Mods the API does not return are left out.</summary>
+    private async Task<Dictionary<(int GameId, int ModId), LegacyMod>> GetModsByIdAsync(
+        IReadOnlyList<(int GameId, int ModId)> ids, CancellationToken cancellationToken)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        const string query = """
+            query($ids: [CompositeIdInput!]!, $count: Int) {
+              legacyMods(ids: $ids, count: $count) {
+                totalCount
+                nodes { modId name author downloads adultContent game { id domainName } }
+              }
+            }
+            """;
+
+        var variables = new JsonObject
+        {
+            ["ids"] = new JsonArray(ids
+                .Select(id => (JsonNode)new JsonObject { ["gameId"] = id.GameId, ["modId"] = id.ModId })
+                .ToArray()),
+            ["count"] = ids.Count,
+        };
+
+        var data = await graphQl.QueryAsync<LegacyModsData>(query, variables, cancellationToken);
+
+        return data.LegacyMods.Nodes.ToDictionary(mod => (mod.Game.Id, mod.ModId));
+    }
+
+    private static ModRequirement ToRequirement(RequirementNode requirement, GameNode game)
+    {
+        // The API leaves "url" empty for mods hosted on Nexus, so build it from the IDs.
+        // That only works for mods of the same game, because only this game's domain is known here.
+        var url = NullIfEmpty(requirement.Url);
+        if (url is null
+            && requirement.GameId == game.Id.ToString(CultureInfo.InvariantCulture)
+            && int.TryParse(requirement.ModId, NumberStyles.None, CultureInfo.InvariantCulture, out var modId))
+        {
+            url = ModUrl(game.DomainName, modId);
+        }
+
+        return new ModRequirement(
+            Name: requirement.ModName,
+            Url: url,
+            Notes: NullIfEmpty(TextCleaner.ToSingleLine(requirement.Notes)),
+            External: requirement.ExternalRequirement);
+    }
+
+    private static string? NullIfEmpty(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
 
     private static string ModUrl(string gameDomain, int modId) =>
         $"https://www.nexusmods.com/{gameDomain}/mods/{modId}";
