@@ -1,0 +1,22 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>nexus-lookup</AssemblyName>
+    <RootNamespace>NexusLookup.Cli</RootNamespace>
+
+    <!-- Packaged as a .NET tool so it can be installed locally with "dotnet tool install". Not published anywhere. -->
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>nexus-lookup</ToolCommandName>
+    <PackageId>NexusLookup.Cli</PackageId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NexusLookup.Core\NexusLookup.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" Version="3.0.1" />
+  </ItemGroup>
+
+</Project>

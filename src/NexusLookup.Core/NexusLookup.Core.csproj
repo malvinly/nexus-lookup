@@ -1,0 +1,8 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <!-- Lets the tests reach internal helpers (filter building, text cleanup) without making them public API. -->
+    <InternalsVisibleTo Include="NexusLookup.Core.Tests" />
+  </ItemGroup>
+
+</Project>

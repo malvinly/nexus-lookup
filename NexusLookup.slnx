@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NexusLookup.Cli/NexusLookup.Cli.csproj" />
+    <Project Path="src/NexusLookup.Core/NexusLookup.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NexusLookup.Core.Tests/NexusLookup.Core.Tests.csproj" />
+  </Folder>
+</Solution>
